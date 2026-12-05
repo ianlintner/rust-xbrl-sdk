@@ -56,6 +56,173 @@ is in [docs/benchmark-baseline.md](docs/benchmark-baseline.md). CI only builds
 benchmarks; the recorded numbers come from an explicit local `cargo bench` run
 with the exact command and toolchain documented there.
 
+## Using the `xbrl` CLI
+
+The `xbrl` binary is installed as the `xbrl` crate (`crates/xbrl-cli`). Run it
+from the repository root with `cargo run -q -p xbrl-cli -- ...`; every command
+below was run for real against the committed fixtures. `--json` is a global
+flag and may appear before or after the subcommand.
+
+Exit codes (see `crates/xbrl-cli/src/lib.rs` `ExitStatus` and
+`crates/xbrl-cli/tests/cli.rs`):
+
+| Code | Meaning |
+| ---: | --- |
+| 0 | command completed with no error-severity finding |
+| 1 | command ran but produced an error-severity finding (e.g. invalid instance, or `validate:unsupported`) |
+| 2 | usage error: unrecognized command or bad flags/arguments |
+| 4 | input error: the instance could not be read |
+
+### parse
+
+`xbrl parse <INSTANCE>` prints a typed-model summary.
+
+```sh
+cargo run -q -p xbrl-cli -- parse fixtures/instance/basic.xml
+```
+
+stdout, exit 0:
+
+```text
+parsed fixtures/instance/basic.xml
+schemaRefs: 1
+contexts: 2
+units: 2
+facts: 4
+```
+
+### validate
+
+`xbrl validate <INSTANCE> [--dts <DIR> --entry <REF>]` runs the rule engine.
+Without `--dts`/`--entry` the validator fails closed with an
+`xbrl-validate:unsupported` finding instead of claiming a clean report.
+
+```sh
+cargo run -q -p xbrl-cli -- validate fixtures/instance/basic.xml \
+  --dts fixtures/taxonomy --entry example.xsd
+```
+
+stdout, exit 0:
+
+```text
+validated fixtures/instance/basic.xml: 0 finding(s) (0 error(s), 0 warning(s), 0 info), rules: structural, references, duplicate-consistency, calculation
+```
+
+Without `--dts`, exit 1 (finding, rules still execute):
+
+```text
+$ cargo run -q -p xbrl-cli -- validate fixtures/instance/basic.xml
+validated fixtures/instance/basic.xml: 1 finding(s) (1 error(s), 0 warning(s), 0 info), rules: structural, references, duplicate-consistency, calculation
+error [xbrl-validate:unsupported] calculation checks require a DTS; none supplied
+```
+
+### render
+
+`xbrl render <INSTANCE> --dts <DIR> --entry <REF> [--format text|html|csv]`
+builds a presentation report (default format: `text`). The `text` report for
+the fixture above is:
+
+```sh
+cargo run -q -p xbrl-cli -- render fixtures/instance/basic.xml \
+  --dts fixtures/taxonomy --entry example.xsd --format text
+```
+
+stdout, exit 0:
+
+```text
+ELR: http://www.xbrl.org/2003/role/presentationLink
+Label                               | Concept                              | c2 2025-01-01 to 2025-12-31
+------------------------------------+--------------------------------------+-----------------------------
+{http://example.com/taxonomy}Totals | {http://example.com/taxonomy}Totals  |
+  Total revenue                     | {http://example.com/taxonomy}Revenue | 123000 iso:USD [decimals=-3]
+  Assets                            | {http://example.com/taxonomy}Assets  | [missing]
+```
+
+`--format html` prints a self-contained document (excerpt, elided lines marked `...`):
+
+```sh
+cargo run -q -p xbrl-cli -- render fixtures/instance/basic.xml \
+  --dts fixtures/taxonomy --entry example.xsd --format html
+```
+
+stdout, exit 0:
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>XBRL presentation report</title>
+...
+<tr class="depth-1"><th scope="row" class="text">Total revenue</th><td class="text">{http://example.com/taxonomy}Revenue</td><td class="value">123000 iso:USD [decimals=-3]</td></tr>
+<tr class="depth-1"><th scope="row" class="text">Assets</th><td class="text">{http://example.com/taxonomy}Assets</td><td class="missing">[missing]</td></tr>
+...
+</html>
+```
+
+`--format csv` (RFC 4180, CRLF line endings) prints:
+
+```sh
+cargo run -q -p xbrl-cli -- render fixtures/instance/basic.xml \
+  --dts fixtures/taxonomy --entry example.xsd --format csv
+```
+
+stdout, exit 0 (rows shown without their CRLF terminators):
+
+```text
+Depth,Label,Concept,c2 2025-01-01 to 2025-12-31
+0,{http://example.com/taxonomy}Totals,{http://example.com/taxonomy}Totals,
+1,Total revenue,{http://example.com/taxonomy}Revenue,123000 iso:USD [decimals=-3]
+1,Assets,{http://example.com/taxonomy}Assets,[missing]
+```
+
+### --json
+
+`--json` emits the versioned result envelope published in
+`docs/cli-result.schema.json` (`xbrl-sdk/cli-result/v1`): one line on stdout,
+nothing on stderr, with `status`, `exit_code`, `input`, `summary`,
+`diagnostics` and `error` fields.
+
+```sh
+cargo run -q -p xbrl-cli -- --json parse fixtures/instance/basic.xml
+```
+
+stdout, exit 0:
+
+```json
+{"schema":"xbrl-sdk/cli-result/v1","command":"parse","status":"ok","exit_code":0,"input":{"path":"fixtures/instance/basic.xml"},"summary":{"schema_refs":1,"contexts":2,"units":2,"facts":4},"diagnostics":[],"diagnostics_truncated":false,"error":null,"output":null}
+```
+
+### Failure modes
+
+An invalid instance is a normal finding, not a crash (exit 1):
+
+```sh
+cargo run -q -p xbrl-cli -- parse fixtures/instance/invalid-root.xml
+```
+
+stderr, exit 1:
+
+```text
+error [xbrl-instance:invalid-root] expected xbrli:xbrl (bytes 39..104)
+```
+
+An unreadable file is an input error (exit 4):
+
+```sh
+cargo run -q -p xbrl-cli -- parse fixtures/instance/does-not-exist.xml
+```
+
+stderr, exit 4:
+
+```text
+error: cannot read instance `fixtures/instance/does-not-exist.xml`: No such file or directory (os error 2)
+```
+
+No arguments is a usage error (exit 2): stdout is empty and stderr starts with
+the message `error: missing command; see xbrl --help` followed by the usage text
+(the actual message includes backticks around `xbrl --help`).
+
 ## Tests and fixtures
 
 Behavior lives in unit tests inside each crate, in integration tests under `crates/*/tests/`, and in data-driven fixtures under [fixtures/](fixtures/) (provenance rules and file format: [fixtures/README.md](fixtures/README.md)). Fixture-driven tests assert a specific failure *kind*, not merely "an error occurred".
