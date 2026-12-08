@@ -664,8 +664,7 @@ fn xbrldt_arc_attributes_are_read_by_namespace() {
         .relationships()
         .iter()
         .find(|r| {
-            r.arcrole == "http://xbrl.org/int/dim/arcrole/all"
-                && r.from == dim("ProductRevenue")
+            r.arcrole == "http://xbrl.org/int/dim/arcrole/all" && r.from == dim("ProductRevenue")
         })
         .expect("the all arc");
     assert_eq!(product.context_element.as_deref(), Some("scenario"));
@@ -713,14 +712,13 @@ fn default_declared_in_a_separate_elr_belongs_to_the_dimension() {
 
 #[test]
 fn missing_or_invalid_context_element_is_rejected() {
-    for entry in ["dimension-missing-context.xsd"] {
-        let error = load_subdir("broken", entry).expect_err(entry);
-        assert_eq!(
-            error.rule().as_str(),
-            rules::HYPERCUBE_MISSING_CONTEXT_ELEMENT,
-            "{entry}: {error:?}"
-        );
-    }
+    let entry = "dimension-missing-context.xsd";
+    let error = load_subdir("broken", entry).expect_err(entry);
+    assert_eq!(
+        error.rule().as_str(),
+        rules::HYPERCUBE_MISSING_CONTEXT_ELEMENT,
+        "{entry}: {error:?}"
+    );
 }
 
 #[test]

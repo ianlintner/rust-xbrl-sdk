@@ -53,7 +53,11 @@ const PARENT_CHILD: &str = "http://www.xbrl.org/2003/arcrole/parent-child";
 const SUMMATION_ITEM: &str = "http://www.xbrl.org/2003/arcrole/summation-item";
 const CONCEPT_LABEL: &str = "http://www.xbrl.org/2003/arcrole/concept-label";
 
-pub(crate) fn diagnostic(rule: &str, message: impl Into<String>, span: Option<SourceSpan>) -> Diagnostic {
+pub(crate) fn diagnostic(
+    rule: &str,
+    message: impl Into<String>,
+    span: Option<SourceSpan>,
+) -> Diagnostic {
     Diagnostic::new(
         RuleId::new(rule).expect("a static rule id"),
         Severity::Error,
@@ -556,16 +560,17 @@ impl Discovery<'_> {
             .enumerate()
             .map(|(i, concept)| (concept.name.to_clark(), i))
             .collect();
-        dts.dimensions = crate::dimensions_build::build_dimensions(
-            &self.parsed,
-            &dts.concepts,
-            &dts.concept_index,
-            &ids,
-            &alias_paths,
-            &self.aliases,
-            &dts.relationships,
-            max,
-        )?;
+        dts.dimensions =
+            crate::dimensions_build::build_dimensions(&crate::dimensions_build::BuildInput {
+                parsed: &self.parsed,
+                concepts: &dts.concepts,
+                concept_index: &dts.concept_index,
+                ids: &ids,
+                alias_paths: &alias_paths,
+                aliases: &self.aliases,
+                relationships: &dts.relationships,
+                max_items: max,
+            })?;
         dts.types = types.into_values().collect();
         dts.labels.sort_by(|a, b| {
             (&a.concept.to_clark(), &a.role, &a.lang, &a.text).cmp(&(
@@ -1251,8 +1256,6 @@ fn parse_linkbase<R: std::io::Read>(
                 push_bindings(namespaces, &start, bases)?;
                 let in_linkbase = start.name.namespace() == Some(XBRL_LINKBASE);
                 let local = start.name.local_name();
-                if local == "definitionArc" {
-                }
                 if in_linkbase
                     && depth == 2
                     && matches!(

@@ -36,6 +36,11 @@ pub fn is_xbrl_2_1_namespace(namespace: &str) -> bool {
     matches!(namespace, XBRL_INSTANCE | XBRL_LINKBASE)
 }
 
+/// XBRL Dimensions 1.0 namespace (`xbrldt` prefix by convention): the
+/// `hypercubeItem`/`dimensionItem` substitution groups, `typedDomainRef`, and
+/// the `closed`/`contextElement`/`usable`/`targetRole` arc attributes.
+pub const XBRL_DT: &str = "http://xbrl.org/2005/xbrldt";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,8 +72,3 @@ mod tests {
         );
     }
 }
-
-/// XBRL Dimensions 1.0 namespace (`xbrldt` prefix by convention): the
-/// `hypercubeItem`/`dimensionItem` substitution groups, `typedDomainRef`, and
-/// the `closed`/`contextElement`/`usable`/`targetRole` arc attributes.
-pub const XBRL_DT: &str = "http://xbrl.org/2005/xbrldt";

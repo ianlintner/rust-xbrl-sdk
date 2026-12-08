@@ -12,17 +12,18 @@ use xbrl_core::qname::QName;
 use xbrl_xml::uri::Uri;
 
 use crate::dimensions::{
-    self, ContextElement, DefaultMember, Dimension, DimensionKind, DimensionModel,
-    DimensionalRole, Domain, DomainMember, Hypercube, HypercubeKind, HypercubeUse,
-    TypedDomainDeclaration,
+    self, ContextElement, DefaultMember, Dimension, DimensionKind, DimensionModel, DimensionalRole,
+    Domain, DomainMember, Hypercube, HypercubeKind, HypercubeUse, TypedDomainDeclaration,
 };
-use crate::dts::{check_limit, diagnostic, empty_span, arc_error, ParsedDocument, RawTypedDomain};
+use crate::dts::{ParsedDocument, RawTypedDomain, arc_error, check_limit, diagnostic, empty_span};
 use crate::model::{Concept, LinkbaseKind, Relationship};
 use crate::rules;
 
 type ArcIndex = usize;
 
-/// Arc coordinates: extended link role and source concept, in Clark notation.
+/// Arc coordinates: extended link role, hypercube concept and primary item,
+/// plus the arcs asserting that one use.
+type MergedUse<'a> = (String, String, String, Vec<(ArcIndex, &'a Relationship)>);
 
 /// One definition extended link role and every dimensional arc it holds.
 struct Network<'a> {
@@ -60,16 +61,28 @@ impl<'a> Network<'a> {
     }
 }
 
-pub(crate) fn build_dimensions(
-    parsed: &[(String, ParsedDocument)],
-    concepts: &[Concept],
-    concept_index: &HashMap<String, usize>,
-    ids: &HashMap<(PathBuf, String), Option<QName>>,
-    alias_paths: &HashMap<String, PathBuf>,
-    aliases: &HashMap<PathBuf, HashSet<String>>,
-    relationships: &[Relationship],
-    max_items: usize,
-) -> Result<DimensionModel, Diagnostic> {
+pub(crate) struct BuildInput<'a> {
+    pub(crate) parsed: &'a [(String, ParsedDocument)],
+    pub(crate) concepts: &'a [Concept],
+    pub(crate) concept_index: &'a HashMap<String, usize>,
+    pub(crate) ids: &'a HashMap<(PathBuf, String), Option<QName>>,
+    pub(crate) alias_paths: &'a HashMap<String, PathBuf>,
+    pub(crate) aliases: &'a HashMap<PathBuf, HashSet<String>>,
+    pub(crate) relationships: &'a [Relationship],
+    pub(crate) max_items: usize,
+}
+
+pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel, Diagnostic> {
+    let BuildInput {
+        parsed,
+        concepts,
+        concept_index,
+        ids,
+        alias_paths,
+        aliases,
+        relationships,
+        max_items,
+    } = *input;
     // 1. Dimensional roles. A concept is a hypercube or a dimension when its
     // substitution group names xbrldt:hypercubeItem / xbrldt:dimensionItem
     // (Dimensions 1.0 §2.1); every arc endpoint is cross-checked against that
@@ -96,13 +109,8 @@ pub(crate) fn build_dimensions(
             continue;
         };
         for declaration in &schema.typed_domains {
-            let target = resolved_typed_domain(
-                declaration,
-                ids,
-                alias_paths,
-                aliases,
-                &schema.element_ids,
-            )?;
+            let target =
+                resolved_typed_domain(declaration, ids, alias_paths, aliases, &schema.element_ids)?;
             match roles.get(&declaration.concept.to_clark()) {
                 Some(DimensionalRole::Dimension) => {
                     declarations.push(TypedDomainDeclaration::Typed {
@@ -201,11 +209,7 @@ pub(crate) fn build_dimensions(
                     DimensionalRole::Dimension,
                     arc,
                 )?;
-                network.push(
-                    DimensionalRole::Hypercube,
-                    &arc.from,
-                    (index, arc),
-                );
+                network.push(DimensionalRole::Hypercube, &arc.from, (index, arc));
             }
             dimensions::DIMENSION_DOMAIN => {
                 require_role(
@@ -215,11 +219,7 @@ pub(crate) fn build_dimensions(
                     DimensionalRole::Dimension,
                     arc,
                 )?;
-                network.push(
-                    DimensionalRole::Dimension,
-                    &arc.from,
-                    (index, arc),
-                );
+                network.push(DimensionalRole::Dimension, &arc.from, (index, arc));
             }
             dimensions::DIMENSION_DEFAULT => {
                 require_role(
@@ -311,7 +311,7 @@ pub(crate) fn build_dimensions(
         total: 0,
         max: max_items,
     };
-    let mut merged: Vec<(String, String, String, Vec<(ArcIndex, &Relationship)>)> = Vec::new();
+    let mut merged: Vec<MergedUse<'_>> = Vec::new();
     for network in networks.values() {
         for (hypercube, arcs) in &network.primary {
             for (index, arc) in arcs {
@@ -379,10 +379,7 @@ pub(crate) fn build_dimensions(
                 &mut counts,
             )?);
         }
-        hypercubes.push(Hypercube {
-            use_: use_,
-            dimensions,
-        });
+        hypercubes.push(Hypercube { use_, dimensions });
     }
 
     // 6. The default is a property of the dimension, attached to every use of
@@ -512,11 +509,10 @@ pub(crate) fn build_dimensions(
         }
     }
 
-
-fn default_span(dimension: &Dimension, fallback: Option<SourceSpan>) -> Option<SourceSpan> {
-    let _ = dimension;
-    fallback
-}
+    fn default_span(dimension: &Dimension, fallback: Option<SourceSpan>) -> Option<SourceSpan> {
+        let _ = dimension;
+        fallback
+    }
 
     hypercubes.sort_by(|a, b| {
         (
@@ -532,7 +528,6 @@ fn default_span(dimension: &Dimension, fallback: Option<SourceSpan>) -> Option<S
     });
     Ok(DimensionModel::new(roles, typed_domain_refs, hypercubes))
 }
-
 
 /// Confirms that an arc endpoint declares the dimensional role the arcrole
 /// requires, and that the endpoint exists in the DTS.
@@ -603,7 +598,9 @@ fn resolved_typed_domain(
             if element_ids.contains_key(fragment) {
                 // The element id is shared with `ids`, which already holds the
                 // resolved concept name (or `None` for a non-concept target).
-                ids.get(&(path.clone(), fragment.to_owned())).cloned().flatten()
+                ids.get(&(path.clone(), fragment.to_owned()))
+                    .cloned()
+                    .flatten()
             } else {
                 None
             }
@@ -722,37 +719,14 @@ fn resolve_dimension(
             default: None,
         });
     }
-    let fallback_role = arc.target_role.clone().unwrap_or_else(|| arc.elr.clone());
-    let mut domains: Vec<Domain> = Vec::new();
-    for (_, head_arc) in network.dimension_domain.get(&concept_key).into_iter().flatten() {
-        let target_role = head_arc
-            .target_role
-            .clone()
-            .unwrap_or_else(|| fallback_role.clone());
-        if domains
-            .iter()
-            .any(|domain| domain.head == head_arc.to && domain.target_role == target_role)
-        {
-            continue;
-        }
-        counts.bump()?;
-        let members = walk_domain(&head_arc.to, &target_role, networks, counts)?;
-        domains.push(Domain {
-            head: head_arc.to.clone(),
-            target_role,
-            members,
-        });
-    }
     // An explicit dimension's domain heads come from its `dimension-domain`
     // arcs in the same extended link (Dimensions 1.0 §2.1.4); `xbrldt:
     // targetRole` sends only the member walk into another role's network. A
-    // `dimension-default` may live in another ELR; that ELR is only where its
-    // own member slice is read from.
-    let mut domains: Vec<Domain> = Vec::new();
-    let default_elr = default_members
-        .get(&concept_key)
-        .map(|default| default.elr.as_str())
-        .unwrap_or(arc.elr.as_str());
+    // `dimension-default` may live in another ELR; that ELR is nothing more
+    // than where the default arc was found (the default itself is attached to
+    // the dimension, not to the network).
+    let _ = default_members;
+    let fallback_role = arc.target_role.clone().unwrap_or_else(|| arc.elr.clone());
     let mut domains: Vec<Domain> = Vec::new();
     for (_, head_arc) in network
         .dimension_domain
