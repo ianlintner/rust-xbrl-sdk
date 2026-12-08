@@ -89,6 +89,11 @@ pub enum LinkbaseKind {
     Calculation,
     /// `link:labelLink` / `labelArc` (labels are also exposed via [`Label`]).
     Label,
+    /// `link:definitionLink` / `definitionArc`. Only the XBRL Dimensions 1.0
+    /// arcroles are interpreted (see [`crate::dimensions`]); the arcs stay in
+    /// [`crate::dts::Dts::relationships`] for provenance but no `graph_*`
+    /// traversal walks them.
+    Definition,
 }
 
 /// Extended-link role (XLink `xlink:role` on the extended link, XBRL 2.1
@@ -115,6 +120,16 @@ pub struct Relationship {
     pub weight: f64,
     /// `preferredLabel` role, when present (presentation only).
     pub preferred_label: Option<String>,
+    /// XBRL Dimensions 1.0 `xbrldt:targetRole` on a definition arc, when
+    /// present. Retained on every arc; only definition arcs are interpreted.
+    pub target_role: Option<String>,
+    /// XBRL Dimensions 1.0 `contextElement` on a definition arc, when present.
+    pub context_element: Option<String>,
+    /// XBRL Dimensions 1.0 `closed` on an `all`/`notAll` arc, when present.
+    pub closed: Option<bool>,
+    /// XBRL Dimensions 1.0 `usable` on a `hypercube-dimension` or
+    /// `domain-member` arc, when present.
+    pub usable: Option<bool>,
     /// Span of the arc in its source document.
     pub span: Option<SourceSpan>,
 }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: dimension-default names the typed dimension
+     TypedDim, whose domain is the type of TypedDomain. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/broken">
+    <link:loc xlink:type="locator" xlink:href="dimension-default-typed.xsd#Item" xlink:label="item"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-default-typed.xsd#Hypercube" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-default-typed.xsd#TypedDim" xlink:label="typedDim"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-default-typed.xsd#TypedDomain" xlink:label="typedDomain"/>
+    <link:definitionArc xlink:type="arc" xlink:from="item" xlink:to="hc"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="typedDim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="typedDim" xlink:to="typedDomain"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
+  </link:definitionLink>
+</link:linkbase>

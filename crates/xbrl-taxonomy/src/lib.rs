@@ -14,11 +14,15 @@
 //! * XML Schema 1.0 Part 1, 2nd ed., 2004-10-28.
 //! * XLink 1.0, 2001-06-27; XML Base, 2001-06-27; RFC 3986, 2005-01.
 //! * XML Catalogs OASIS Standard 1.1, 2005-10-07.
+//! * XBRL Dimensions 1.0, Recommendation 2012-01-25 with errata — the
+//!   hypercube, dimension and domain model in [`dimensions`] and the
+//!   definition linkbase arcroles it consumes.
 //!
 //! Fixture provenance and official conformance references are documented in
 //! `fixtures/taxonomy/README.md`. All taxonomy fixtures are `authored`; no
 //! third-party corpus is vendored or claimed as passed.
 
+pub mod dimensions;
 pub mod dts;
 pub mod model;
 pub mod rules;

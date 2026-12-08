@@ -59,7 +59,13 @@ Rules that make the boundaries load-bearing:
    copied edge fields can drift. `xbrl-render` builds its own presentation row
    state from the typed `RenderInput` (ELR partition, input-order ties and
    `[cycle]` / `[already shown]` markers) under rule 3; it does not duplicate a
-   second DTS graph walk.
+   second DTS graph walk. Definition linkbases are the exception by design:
+   `xbrl-taxonomy::dimensions` interprets the XBRL Dimensions 1.0 arcroles into
+   a typed `DimensionModel` (`Dts::dimensions()`), while the definition arcs
+   stay in `Dts::relationships()` with `LinkbaseKind::Definition` for
+   provenance. No other crate reads `LinkbaseKind::Definition`, so the edge
+   stays one-directional and instance-side dimension handling is a later
+   ticket.
 
 ## Test and fixture strategy
 

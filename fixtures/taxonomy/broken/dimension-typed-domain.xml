@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: TypedDim's typedDomainRef has no target. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/broken">
+    <link:loc xlink:type="locator" xlink:href="dimension-typed-domain.xsd#Item" xlink:label="item"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-typed-domain.xsd#Hypercube" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-typed-domain.xsd#TypedDim" xlink:label="typedDim"/>
+    <link:definitionArc xlink:type="arc" xlink:from="item" xlink:to="hc"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="typedDim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+  </link:definitionLink>
+</link:linkbase>

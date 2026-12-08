@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: Dim has dimension-default arcs to DomainA and
+     DomainB, which is not one default member (Dimensions 1.0 §3.2.4). -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/broken">
+    <link:loc xlink:type="locator" xlink:href="dimension-multiple-default.xsd#Item" xlink:label="item"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-multiple-default.xsd#Hypercube" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-multiple-default.xsd#Dim" xlink:label="dim"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-multiple-default.xsd#DomainA" xlink:label="domainA"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-multiple-default.xsd#DomainB" xlink:label="domainB"/>
+    <link:definitionArc xlink:type="arc" xlink:from="item" xlink:to="hc"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="dim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="dim" xlink:to="domainA"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="dim" xlink:to="domainB"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="2"/>
+    <link:definitionArc xlink:type="arc" xlink:from="dim" xlink:to="domainA"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="dim" xlink:to="domainB"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="2"/>
+  </link:definitionLink>
+</link:linkbase>

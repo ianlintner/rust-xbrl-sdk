@@ -41,6 +41,10 @@ fn rel(elr: &str, from: &str, to: &str, order: f64, pref: Option<&str>) -> Relat
         order,
         weight: 1.0,
         preferred_label: pref.map(Into::into),
+        target_role: None,
+        context_element: None,
+        closed: None,
+        usable: None,
         span: None,
     }
 }

@@ -30,10 +30,22 @@ its own authored provenance comment.
 | `fixes/shared-locator.*` | An xlink label shared by two locators fans out to both relationship targets in document order (XLink 1.0 §5.1.3). |
 | `fixes/catalog.xml`, `fixes/catalog-entry.xsd`, `fixes/tax/base.xsd`, `fixes/catalog-label.xml` | OASIS XML Catalogs 1.1 §6.5.5: locator hrefs naming a catalog-mapped remote schema resolve to the discovered local document. |
 | `broken/bad-decimal.xml`, `broken/bad-decimal.xsd` | Non-decimal `order` (`NaN`) is rejected (XML Schema 1.0 §3.2.3). |
+| `example-dimensions.xsd`, `example-definition.xml` | XBRL Dimensions 1.0 §2–3 (authored): `xbrldt:hypercubeItem`/`xbrldt:dimensionItem` substitution groups and `xbrldt:typedDomainRef`; `all` with `closed`, `notAll` with `contextElement="segment"`; `hypercube-dimension` with `usable="false"` and `xbrldt:targetRole`; `dimension-domain`, `dimension-default`, `domain-member` with `usable="false"`; a typed dimension; a `targetRole` domain in a second extended link. |
+| `broken/dimension-multiple-default.*` | Two `dimension-default` domains for one explicit dimension: `xbrl-taxonomy:multiple-dimension-default` (Dimensions 1.0 §3.2.4). |
+| `broken/dimension-default-typed.*` | `dimension-default` naming a typed dimension: `xbrl-taxonomy:dimension-default-on-typed`. |
+| `broken/dimension-typed-domain.*` | `xbrldt:typedDomainRef` with no element declaration behind its fragment: `xbrl-taxonomy:typed-domain-ref-unresolved`. |
+| `broken/dimension-cycle.*` | `domain-member` graph cycle: `xbrl-taxonomy:dimension-cycle` (Dimensions 1.0 §3.2.3). |
+| `broken/dimension-unsupported-arcrole.*` | A definition arcrole that is not a Dimensions 1.0 arcrole (`essence-alias`) is `UNSUPPORTED`, never dropped. |
 
 Relationship equivalence and priority-based arc override are not implemented;
 non-default priority and `use="prohibited"` fail closed with `UNSUPPORTED`
 (XBRL 2.1 §3.5.3.9.7.4).
+
+XBRL Dimensions: the dimensional fixtures are authored from XBRL Dimensions
+1.0 Recommendation 2012-01-25 with errata through 2012-01-25 (§2 element
+declarations, §3 definition linkbase arcroles). Only the extension taxonomy is
+interpreted: base-taxonomy hypercubes are never loaded or unioned. Definition
+arcs outside the six Dimensions 1.0 arcroles fail closed with `UNSUPPORTED`.
 
 Official conformance material (not copied; no pass/fail claim): the XBRL
 2025-07-16 conformance archive at
