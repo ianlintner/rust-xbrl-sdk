@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: the declared expectation is an empty error element, which names
+     no code. That is a broken expectation, not a claim that the instance is
+     error-free: judging it as "valid expected" would report this case passed.
+     The runner must report one errored variation with
+     xbrl-conformance:empty-expectation. -->
+<testcase xmlns="http://xbrl.org/2006/conformance"
+          name="smoke-empty-expectation"
+          description="Empty error element declares no code.">
+  <data>
+    <schema>dts/smoke.xsd</schema>
+    <instance>dts/pass-instance.xml</instance>
+  </data>
+  <result>
+    <error/>
+  </result>
+</testcase>

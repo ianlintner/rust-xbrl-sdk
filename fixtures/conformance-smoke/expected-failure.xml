@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: the instance is structurally and referentially sound, so the SDK
+     reports nothing, but the testcase claims xbrl:idUnresolved. The variation
+     must be reported failed — a disagreement between the suite and the SDK. -->
+<testcase xmlns="http://xbrl.org/2006/conformance"
+          name="smoke-failed-outcome"
+          description="Expected error does not occur.">
+  <data>
+    <schema>dts/smoke.xsd</schema>
+    <instance>dts/pass-instance.xml</instance>
+  </data>
+  <result>
+    <error>xbrl:idUnresolved</error>
+  </result>
+</testcase>

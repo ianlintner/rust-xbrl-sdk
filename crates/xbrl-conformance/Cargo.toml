@@ -1,0 +1,19 @@
+[package]
+name = "xbrl-conformance"
+description = "Local, fail-closed conformance-suite runner over the SDK validator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Intended dependency edges for XB-NEXT (ticket 1); see docs/architecture.md.
+[dependencies]
+xbrl-core.workspace = true
+xbrl-xml.workspace = true
+xbrl-taxonomy.workspace = true
+xbrl-validate.workspace = true

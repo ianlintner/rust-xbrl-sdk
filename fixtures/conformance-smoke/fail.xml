@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: a fact references a context that does not exist, which XBRL 2.1
+     §4.7 forbids. The expected code xbrl:idUnresolved maps to
+     xbrl-validate:unresolved-reference, so the variation must be passed. -->
+<testcase xmlns="http://xbrl.org/2006/conformance"
+          name="smoke-resolved-reference"
+          description="Unresolved contextRef; xbrl:idUnresolved expected and raised.">
+  <data>
+    <schema>dts/smoke.xsd</schema>
+    <instance>dts/unresolved-instance.xml</instance>
+  </data>
+  <result>
+    <error>xbrl:idUnresolved</error>
+  </result>
+</testcase>
