@@ -77,14 +77,17 @@ pub enum ExpectedResult {
     /// error.
     Valid,
     /// `<result><error>code</error>...</result>`: these codes are expected.
-    /// An empty `<error/>` is a broken shape, not an expectation.
+    /// An empty `<error/>` is a broken shape, not an expectation, and is
+    /// rejected by [`parse_testcase`] with [`crate::rules::EMPTY_EXPECTATION`].
     Errors {
         /// The codes, in document order.
         codes: Vec<String>,
     },
-    /// A `<table>` result. Only the row count and any sibling `<error>` codes
-    /// are recorded: comparing cell values with SDK findings is not
-    /// implemented, so such cases are reported as unsupported, never passing.
+    /// A `<table>` result with at least one row. Only the row count and any
+    /// sibling `<error>` codes are recorded: comparing cell values with SDK
+    /// findings is not implemented, so such cases are reported as
+    /// unsupported, never passing. A `<table>` with no `<tr>` is a broken
+    /// shape and is rejected by [`parse_testcase`].
     Table {
         /// Number of `<tr>` rows declared.
         rows: usize,
@@ -129,6 +132,16 @@ fn invalid(message: impl Into<String>, span: Option<SourceSpan>) -> Diagnostic {
     )
 }
 
+fn empty_expectation(span: SourceSpan, what: &str) -> Diagnostic {
+    diagnostic(
+        rules::EMPTY_EXPECTATION,
+        format!(
+            "<result> declares {what}; that is neither an expected error code nor a comparison table"
+        ),
+        Some(span),
+    )
+}
+
 fn empty_span() -> SourceSpan {
     SourceSpan::new(0, 0).expect("empty span")
 }
@@ -155,6 +168,8 @@ fn attributes_allowed(start: &StartElement, allowed: &[&str]) -> bool {
 }
 
 const INDEX_ATTRIBUTES: &[&str] = &["name", "targetNamespace", "schemaLocation", "id"];
+/// Maximum `<error>` codes accepted from one testcase document.
+const MAX_ERROR_CODES: usize = 4096;
 const TESTCASE_ATTRIBUTES: &[&str] = &[
     "name",
     "description",
@@ -271,11 +286,27 @@ enum Open {
 /// Mutable state for one testcase document.
 #[derive(Debug, Default)]
 struct TestcaseBuilder {
+    // The root `name` attribute, recorded as soon as the root is read so an
+    // errored testcase can still be identified in a report.
+    name: String,
+    /// The root `description` attribute, recorded with `name`.
+    description: Option<String>,
     run: Option<Run>,
     result_seen: bool,
     table_rows: usize,
     codes: Vec<String>,
     reference: Option<(ReferenceKind, String, usize)>,
+    /// Span of the `<result>` start element and whether it had any child.
+    result_span: Option<SourceSpan>,
+    /// Start span of every `<error>` whose code text was empty (or absent), and
+    /// of every `<table>`, in document order.
+    empty_errors: Vec<SourceSpan>,
+    table_spans: Vec<(SourceSpan, usize)>,
+    /// True when the `<result>` element had at least one child element.
+    result_had_children: bool,
+    /// Start span and accumulated text of the `<error>` currently open.
+    error_span: Option<SourceSpan>,
+    error_text: String,
 }
 
 /// Parses one testcase document.
@@ -284,13 +315,34 @@ struct TestcaseBuilder {
 ///
 /// Typed diagnostics for reader limits, malformed XML, refused constructs and
 /// a broken shape (no `<data>`, no `<result>`, more than one run, empty
-/// reference text, an empty `<error>`).
-pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testcase, Diagnostic> {
+/// reference text, an empty `<error>`, a `<table>` with no row).
+pub fn parse_testcase<R: Read>(
+    source: R,
+    limits: &SuitesLimits,
+) -> Result<Testcase, Box<TestcaseError>> {
+    let mut builder = TestcaseBuilder::default();
+    let parsed = parse_testcase_into(source, limits, &mut builder);
+    let description = builder.description.clone();
+    parsed.map_err(|diagnostic| {
+        Box::new(TestcaseError {
+            name: std::mem::take(&mut builder.name),
+            description,
+            diagnostic,
+        })
+    })
+}
+
+/// Parses one testcase document, recording the root `name` and `description`
+/// in `builder` as soon as they are read, so a caller sees them even when the
+/// rest of the document is rejected.
+fn parse_testcase_into<R: Read>(
+    source: R,
+    limits: &SuitesLimits,
+    builder: &mut TestcaseBuilder,
+) -> Result<Testcase, Diagnostic> {
     let mut reader = XmlReader::new(source, limits.xml.clone());
     let mut stack: Vec<Open> = Vec::new();
-    let mut name = String::new();
     let mut description: Option<String> = None;
-    let mut builder = TestcaseBuilder::default();
     while let Some(event) = reader.next_event()? {
         match event {
             XmlEvent::Start(start) => {
@@ -302,13 +354,14 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
                         {
                             return Err(unsupported(start.name.local_name(), depth, start.span));
                         }
-                        name = attribute(&start, "name")
+                        builder.name = attribute(&start, "name")
                             .unwrap_or_default()
                             .trim()
                             .to_owned();
                         description = attribute(&start, "description")
                             .map(|d| d.trim().to_owned())
                             .filter(|d| !d.is_empty());
+                        builder.description = description.clone();
                         Open::Root
                     }
                     Some(Open::Root) => match start.name.local_name() {
@@ -345,6 +398,7 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
                                 ));
                             }
                             builder.result_seen = true;
+                            builder.result_span = Some(start.span);
                             Open::Result
                         }
                         _ => return Err(unsupported(start.name.local_name(), depth, start.span)),
@@ -376,16 +430,32 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
                         _ => return Err(unsupported(start.name.local_name(), depth, start.span)),
                     },
                     Some(Open::Result) => match start.name.local_name() {
-                        "error" if is_conformance(&start, "error") => Open::Error,
-                        "table" if is_conformance(&start, "table") => Open::Table,
+                        "error" if is_conformance(&start, "error") => {
+                            builder.result_had_children = true;
+                            builder.error_span = Some(start.span);
+                            builder.error_text.clear();
+                            Open::Error
+                        }
+                        "table" if is_conformance(&start, "table") => {
+                            builder.result_had_children = true;
+                            builder.table_spans.push((start.span, 0));
+                            Open::Table
+                        }
                         _ => return Err(unsupported(start.name.local_name(), depth, start.span)),
                     },
                     Some(Open::Table) => match start.name.local_name() {
                         "tr" if is_conformance(&start, "tr") => {
                             builder.table_rows += 1;
+                            if let Some(last) = builder.table_spans.last_mut() {
+                                last.1 += 1;
+                            }
                             Open::TableRow
                         }
-                        "error" if is_conformance(&start, "error") => Open::Error,
+                        "error" if is_conformance(&start, "error") => {
+                            builder.error_span = Some(start.span);
+                            builder.error_text.clear();
+                            Open::Error
+                        }
                         _ => return Err(unsupported(start.name.local_name(), depth, start.span)),
                     },
                     Some(Open::TableRow | Open::TableCell) => match start.name.local_name() {
@@ -404,6 +474,27 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
                 let Some(open) = stack.pop() else {
                     return Err(invalid("unbalanced end tag", Some(end.span)));
                 };
+                if open == Open::Error {
+                    let text = builder.error_text.trim().to_owned();
+                    builder.error_text.clear();
+                    if text.is_empty() {
+                        if let Some(span) = builder.error_span.take() {
+                            builder.empty_errors.push(span);
+                        }
+                    } else {
+                        if builder.codes.len() >= MAX_ERROR_CODES {
+                            return Err(diagnostic(
+                                rules::LIMIT_EXCEEDED,
+                                format!(
+                                    "more than {MAX_ERROR_CODES} <error> codes in one testcase"
+                                ),
+                                Some(end.span),
+                            ));
+                        }
+                        builder.codes.push(text);
+                    }
+                    builder.error_span = None;
+                }
                 if let Open::Reference(_) = open {
                     let Some((kind, text, start)) = builder.reference.take() else {
                         return Err(invalid("reference state lost", Some(end.span)));
@@ -423,20 +514,7 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
                 }
             }
             XmlEvent::Text(text) => match stack.last() {
-                Some(Open::Error) => {
-                    let trimmed = text.text.trim();
-                    if !trimmed.is_empty() && builder.codes.len() >= 4096 {
-                        return Err(diagnostic(
-                            rules::LIMIT_EXCEEDED,
-                            "more than 4096 <error> codes in one testcase",
-                            Some(text.span),
-                        ));
-                    }
-                    let trimmed = trimmed.to_owned();
-                    if !trimmed.is_empty() {
-                        builder.codes.push(trimmed);
-                    }
-                }
+                Some(Open::Error) => builder.error_text.push_str(&text.text),
                 Some(Open::Reference(_)) => {
                     if let Some((_, buffer, _)) = &mut builder.reference {
                         buffer.push_str(&text.text);
@@ -457,7 +535,7 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
     if !stack.is_empty() {
         return Err(invalid("testcase ended with unclosed elements", None));
     }
-    let Some(run) = builder.run else {
+    let Some(run) = builder.run.take() else {
         return Err(invalid("testcase has no <data> element", None));
     };
     if run.instances.is_empty() {
@@ -466,24 +544,81 @@ pub fn parse_testcase<R: Read>(source: R, limits: &SuitesLimits) -> Result<Testc
     if !builder.result_seen {
         return Err(invalid("testcase has no <result> element", None));
     }
+    // A `<result>` is either empty (meaning "no error expected") or it declares
+    // codes and/or one or more comparison tables. Anything else -- an empty
+    // `<error/>`, a `<table>` with no row, `<result><error/></result>` -- is a
+    // broken expectation. Treating it as `Valid` would let a case that expects
+    // an error be reported as passing.
+    if let Some((span, _)) = builder
+        .table_spans
+        .iter()
+        .copied()
+        .find(|(_, rows)| *rows == 0)
+    {
+        return Err(empty_expectation(span, "a <table> with no <tr> row"));
+    }
+    if let Some(span) = builder.empty_errors.first().copied() {
+        return Err(empty_expectation(span, "an empty <error> code"));
+    }
+    // An empty `<result/>` means "no error expected". Any other `<result>` that
+    // ends up with neither a code nor a row declares nothing decidable.
+    if builder.codes.is_empty() && builder.table_rows == 0 && builder.result_span.is_some() {
+        let span = builder.result_span.unwrap_or_else(empty_span);
+        if !result_was_empty(builder) {
+            return Err(empty_expectation(
+                span,
+                "a <result> with neither an <error> code nor a <table> row",
+            ));
+        }
+    }
     let expected = if builder.table_rows > 0 {
         ExpectedResult::Table {
             rows: builder.table_rows,
-            codes: builder.codes,
+            codes: std::mem::take(&mut builder.codes),
         }
     } else if builder.codes.is_empty() {
         ExpectedResult::Valid
     } else {
         ExpectedResult::Errors {
-            codes: builder.codes,
+            codes: std::mem::take(&mut builder.codes),
         }
     };
     Ok(Testcase {
-        name,
+        name: builder.name.clone(),
         description,
         run,
         expected,
     })
+}
+
+/// Why a testcase document could not be parsed.
+///
+/// The root `name` and `description` attributes are captured even when the rest
+/// of the document is rejected, so a caller can still identify the case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestcaseError {
+    /// The root `name` attribute; empty when it was never read.
+    pub name: String,
+    /// The root `description` attribute, when present and non-empty.
+    pub description: Option<String>,
+    /// What was wrong with the document.
+    pub diagnostic: Diagnostic,
+}
+
+impl std::fmt::Display for TestcaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "testcase {:?}: {}", self.name, self.diagnostic.message())
+    }
+}
+
+impl std::error::Error for TestcaseError {}
+
+/// An empty `<result>` means "no error expected". Any table span with no row has
+/// already been rejected above, so a result is only undecidable here when it had
+/// child elements but produced neither a code nor a row (for example a
+/// `<table>` whose rows were all rejected).
+fn result_was_empty(builder: &TestcaseBuilder) -> bool {
+    !builder.result_had_children
 }
 
 #[cfg(test)]
@@ -553,5 +688,88 @@ mod tests {
             parsed.expected,
             ExpectedResult::Table { rows: 2, .. }
         ));
+    }
+
+    #[test]
+    fn empty_error_is_never_an_expectation_of_validity() {
+        // `<result><error/></result>` used to parse as `Valid`, which would let a
+        // clean instance be reported as passing a case that expects an error.
+        for body in [
+            "<result><error/></result>",
+            "<result><error> </error></result>",
+            "<result><error></error></result>",
+        ] {
+            let doc = format!(
+                "<testcase xmlns=\"http://xbrl.org/2006/conformance\"><data><instance>a.xml</instance></data>{body}</testcase>"
+            );
+            let error = parse_testcase(doc.as_bytes(), &limits()).expect_err(body);
+            assert_eq!(
+                error.diagnostic.rule().as_str(),
+                rules::EMPTY_EXPECTATION,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_table_is_never_an_expectation_of_validity() {
+        for body in [
+            "<result><table/></result>",
+            "<result><table></table></result>",
+        ] {
+            let doc = format!(
+                "<testcase xmlns=\"http://xbrl.org/2006/conformance\"><data><instance>a.xml</instance></data>{body}</testcase>"
+            );
+            let error = parse_testcase(doc.as_bytes(), &limits()).expect_err(body);
+            assert_eq!(
+                error.diagnostic.rule().as_str(),
+                rules::EMPTY_EXPECTATION,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn table_with_a_row_and_an_empty_error_is_rejected() {
+        let doc = br#"<testcase xmlns="http://xbrl.org/2006/conformance">
+  <data><instance>a.xml</instance></data>
+  <result><table><tr><td>c</td></tr><error/></table></result>
+</testcase>"#;
+        let error = parse_testcase(&doc[..], &limits()).expect_err("empty error");
+        assert_eq!(error.diagnostic.rule().as_str(), rules::EMPTY_EXPECTATION);
+    }
+
+    #[test]
+    fn empty_result_with_a_comment_is_still_valid() {
+        let doc = br#"<testcase xmlns="http://xbrl.org/2006/conformance">
+      <data><instance>a.xml</instance></data>
+      <result><!-- nothing expected --></result>
+    </testcase>"#;
+        let parsed = parse_testcase(&doc[..], &limits()).expect("comment only");
+        assert_eq!(parsed.expected, ExpectedResult::Valid);
+    }
+
+    #[test]
+    fn error_codes_are_trimmed_and_need_no_child_elements() {
+        let doc = br#"<testcase xmlns="http://xbrl.org/2006/conformance">
+  <data><instance>a.xml</instance></data>
+  <result><error>  xbrl:idUnresolved  </error></result>
+</testcase>"#;
+        let parsed = parse_testcase(&doc[..], &limits()).expect("error");
+        assert_eq!(parsed.expected.codes(), ["xbrl:idUnresolved"]);
+    }
+
+    #[test]
+    fn a_rejected_testcase_still_reports_its_name() {
+        let doc =
+            br#"<testcase xmlns="http://xbrl.org/2006/conformance" name="named" description="why">
+  <data><instance>a.xml</instance></data>
+  <result><error/></result>
+</testcase>"#;
+        let error = parse_testcase(&doc[..], &limits()).expect_err("empty error");
+        assert_eq!(error.name, "named");
+        assert_eq!(error.description.as_deref(), Some("why"));
+        assert_eq!(error.diagnostic.rule().as_str(), rules::EMPTY_EXPECTATION);
+        assert!(error.to_string().contains("named"));
     }
 }

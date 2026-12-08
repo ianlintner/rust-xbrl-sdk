@@ -25,11 +25,36 @@
 //! * `expected = <error>` codes: each expected code is mapped to an SDK rule id
 //!   through [`code_map`]. Any code without a mapping makes the variation
 //!   `Unsupported`. Otherwise `Passed` when every mapped rule id is present in
-//!   the report, `Failed` when one is missing.
+//!   the report, `Unsupported` when a mapped rule is missing but the report
+//!   carries an `xbrl-validate:unsupported` or `xbrl-validate:limit-exceeded`
+//!   finding (the SDK did not decide the document, so a disagreement proves
+//!   nothing), and `Failed` when a mapped rule is missing and the run did decide
+//!   the document.
 //! * `expected = <table>`: `Unsupported`; cell comparison is not implemented.
-//! * A testcase that cannot be parsed, whose references escape the suite, whose
-//!   files cannot be read, or whose instance or DTS cannot be loaded yields one
-//!   `Errored` variation carrying the violating diagnostics.
+//! * A testcase that cannot be parsed, has a broken expectation (an empty
+//!   `<error>`, a `<table>` with no row), whose references escape the suite, or
+//!   whose instance cannot be read yields one `Errored` variation carrying the
+//!   violating diagnostics.
+//! * An input that exists but which the runner or the SDK cannot decide yields
+//!   one `Unsupported` variation carrying [`rules::UNDECIDED`]: a schema
+//!   reference that does not resolve or does not load, a DTS the SDK cannot
+//!   discover, or a validator report carrying an `xbrl-validate:unsupported` /
+//!   `xbrl-validate:limit-exceeded` finding that leaves the case undecided. A
+//!   testcase with more than one `<data>` run is outside the supported
+//!   structure and is `Errored`, never judged against one of its runs.
+//!
+//! # Known gaps
+//!
+//! * A testcase with several `<schema>` entries has every schema checked for
+//!   loadability, but only the first supplies concepts to the validator:
+//!   `xbrl-taxonomy` exposes no way to union two discovered DTS values.
+//! * An instance that the parser rejects with
+//!   `xbrl-xml:limit-depth` is reported as `Errored`, not `Unsupported`: the
+//!   instance extractor reports a depth budget through the same channel as
+//!   malformed input.
+//! * The SDK validator's calendar arithmetic can miss a time value whose
+//!   fractional seconds carry trailing zeros; that finding is surfaced as its
+//!   own `xbrl-validate:*` id, not reinterpreted here.
 //!
 //! # Determinism
 //!
@@ -57,14 +82,15 @@ use xbrl_xml::instance::parse_instance;
 use xbrl_xml::limits::Limits;
 
 use crate::paths::diagnostic;
-use crate::suite::{ExpectedResult, Testcase};
+use crate::suite::{ExpectedResult, Testcase, TestcaseError};
 
 /// File name of the suite index inside a suite directory.
 pub const DEFAULT_INDEX: &str = "testcases.xml";
 
 /// Resource budgets for one suite run. Exceeding a suite-wide budget fails the
 /// run with [`rules::LIMIT_EXCEEDED`]; per-document limits come from
-/// [`Limits`], [`DtsLimits`] and [`ValidationLimits`].
+/// [`Limits`], [`SuitesLimits::max_schemas`], [`DtsLimits`] and
+/// [`ValidationLimits`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuitesLimits {
     /// Maximum testcase entries accepted from the index. Default: 10_000.
@@ -75,6 +101,9 @@ pub struct SuitesLimits {
     pub max_variations: usize,
     /// XML reader limits applied to every suite document, instance and schema.
     pub xml: Limits,
+    /// Maximum schema files one variation may name (in `<data>` or through its
+    /// instance's `schemaRef`s). Default: 256.
+    pub max_schemas: usize,
     /// Taxonomy discovery budgets applied to every schema of a run.
     pub dts: DtsLimits,
     /// Validation budgets applied to every run.
@@ -90,6 +119,7 @@ impl Default for SuitesLimits {
             max_testcases: 10_000,
             max_variations: 20_000,
             xml: Limits::default(),
+            max_schemas: 256,
             dts: DtsLimits::default(),
             validation: ValidationLimits::default(),
             rule_set: RuleSet::default(),
@@ -105,11 +135,13 @@ pub enum Status {
     /// The validator decided the variation and its outcome contradicted `<result>`.
     Failed,
     /// The variation could not be decided: an expected code without an SDK
-    /// equivalent, a table result, or an explicit `xbrl-validate:unsupported`
-    /// finding. Never counted as passed.
+    /// equivalent, a table result, a DTS the SDK could not load, or an explicit
+    /// `xbrl-validate:unsupported`/`limit-exceeded` finding. Never counted as
+    /// passed.
     Unsupported,
     /// The suite itself is unusable for this variation: malformed testcase,
-    /// escaping reference, unreadable or unparsable input file.
+    /// broken expectation, escaping reference, unreadable or unparsable input
+    /// file.
     Errored,
 }
 
@@ -277,6 +309,7 @@ pub fn run_suite_with_index(
         root: root.clone(),
         limits,
         cases: Vec::new(),
+        testcase_documents: 0,
     };
     for entry in entries {
         runner.run_entry(&index_base, &entry.uri)?;
@@ -292,15 +325,6 @@ fn parent_dir(reference: &str) -> String {
     reference
         .rsplit_once('/')
         .map_or(String::new(), |(dir, _)| dir.to_owned())
-}
-
-/// `base` joined with `dir`; either may be empty.
-fn combine(base: &str, dir: &str) -> String {
-    match (base.is_empty(), dir.is_empty()) {
-        (true, _) => dir.to_owned(),
-        (false, true) => base.to_owned(),
-        (false, false) => format!("{base}/{dir}"),
-    }
 }
 
 fn relative_dir(root: &Path, path: &Path) -> String {
@@ -321,10 +345,13 @@ struct Runner<'a> {
     root: PathBuf,
     limits: &'a SuitesLimits,
     cases: Vec<CaseOutcome>,
+    /// Testcase documents opened so far; the [`SuitesLimits::max_testcases`]
+    /// budget counts documents, not the variations they contain.
+    testcase_documents: usize,
 }
 
 impl Runner<'_> {
-    fn over_budget(&self) -> Option<Diagnostic> {
+    fn variation_budget(&self) -> Option<Diagnostic> {
         (self.cases.len() >= self.limits.max_variations).then(|| {
             diagnostic(
                 rules::LIMIT_EXCEEDED,
@@ -337,7 +364,7 @@ impl Runner<'_> {
     }
 
     fn run_entry(&mut self, index_base: &str, entry: &str) -> Result<(), Diagnostic> {
-        if self.cases.len() >= self.limits.max_testcases {
+        if self.testcase_documents >= self.limits.max_testcases {
             return Err(diagnostic(
                 rules::LIMIT_EXCEEDED,
                 format!(
@@ -351,40 +378,36 @@ impl Runner<'_> {
             self.cases.push(errored(entry, None, "", None, &problems));
             return Ok(());
         };
+        self.testcase_documents += 1;
         let testcase_rel = relative_path(&self.root, &path);
         let testcase_base = testcase_rel.as_deref().map_or(String::new(), parent_dir);
         let parsed = std::fs::File::open(&path)
             .map_err(|e| {
-                diagnostic(
-                    rules::NOT_FOUND,
-                    format!("cannot open testcase {entry:?}: {e}"),
-                )
+                Box::new(TestcaseError {
+                    name: String::new(),
+                    description: None,
+                    diagnostic: diagnostic(
+                        rules::NOT_FOUND,
+                        format!("cannot open testcase {entry:?}: {e}"),
+                    ),
+                })
             })
             .and_then(|file| suite::parse_testcase(file, self.limits));
         let parsed = match parsed {
             Ok(parsed) => parsed,
             Err(error) => {
-                self.cases
-                    .push(errored(entry, testcase_rel.as_deref(), "", None, &[error]));
+                self.cases.push(errored(
+                    entry,
+                    testcase_rel.as_deref(),
+                    &error.name,
+                    None,
+                    &[error.diagnostic],
+                ));
                 return Ok(());
             }
         };
-        if parsed.run.instances.is_empty() {
-            let error = diagnostic(
-                rules::INVALID_STRUCTURE,
-                "testcase <data> has no instance reference",
-            );
-            self.cases.push(errored(
-                entry,
-                testcase_rel.as_deref(),
-                &parsed.name,
-                None,
-                &[error],
-            ));
-            return Ok(());
-        }
         for (ordinal, instance_ref) in parsed.run.instances.iter().enumerate() {
-            if let Some(error) = self.over_budget() {
+            if let Some(error) = self.variation_budget() {
                 return Err(error);
             }
             let outcome = self.run_variation(
@@ -400,6 +423,26 @@ impl Runner<'_> {
         Ok(())
     }
 
+    fn case_base(
+        &self,
+        entry: &str,
+        testcase_rel: Option<&str>,
+        parsed: &Testcase,
+        instance_ref: &str,
+        ordinal: usize,
+    ) -> CaseOutcome {
+        CaseOutcome {
+            id: format!("{entry}#{}#{ordinal}", parsed.name),
+            testcase_uri: entry.to_owned(),
+            testcase: testcase_rel.map(str::to_owned),
+            name: parsed.name.clone(),
+            instance: Some(instance_ref.trim().to_owned()),
+            status: Status::Errored,
+            expected: sorted(parsed.expected.codes()),
+            actual: Vec::new(),
+        }
+    }
+
     fn run_variation(
         &self,
         entry: &str,
@@ -409,48 +452,144 @@ impl Runner<'_> {
         instance_ref: &str,
         ordinal: usize,
     ) -> CaseOutcome {
-        let base = CaseOutcome {
-            id: format!("{entry}#{}#{ordinal}", parsed.name),
-            testcase_uri: entry.to_owned(),
-            testcase: testcase_rel.map(str::to_owned),
-            name: parsed.name.clone(),
-            instance: Some(instance_ref.trim().to_owned()),
-            status: Status::Errored,
-            expected: sorted(parsed.expected.codes()),
-            actual: Vec::new(),
-        };
+        let base = self.case_base(entry, testcase_rel, parsed, instance_ref, ordinal);
         match self.execute(testcase_base, parsed, instance_ref) {
             Ok(report) => classify(base, &parsed.expected, report),
-            Err(diagnostics) => CaseOutcome {
+            Err(Outcome::Undecided(diagnostics)) => CaseOutcome {
+                status: Status::Unsupported,
+                actual: sorted(
+                    std::iter::once(rules::UNDECIDED.to_owned())
+                        .chain(rule_ids(&diagnostics))
+                        .collect(),
+                ),
+                ..base
+            },
+            Err(Outcome::Errored(diagnostics)) => CaseOutcome {
                 actual: rule_ids(&diagnostics),
                 ..base
             },
         }
     }
 
-    /// Runs the validator over one variation. `Err` carries load-time
-    /// diagnostics; `Ok` is the validator report.
+    /// Runs the validator over one variation; `Ok` is the validator report.
     fn execute(
         &self,
         testcase_base: &str,
         parsed: &Testcase,
         instance_ref: &str,
-    ) -> Result<ValidationReport, Vec<Diagnostic>> {
+    ) -> Result<ValidationReport, Outcome> {
         let mut problems = Vec::new();
         let instance_path =
             paths::resolve_local(&self.root, testcase_base, instance_ref, &mut problems)
-                .ok_or_else(|| std::mem::take(&mut problems))?;
-        let instance = load_instance(&instance_path, &self.limits.xml)?;
-        let dts = load_dts(
-            &self.root,
-            testcase_base,
-            &parsed.run,
-            &instance,
-            &self.limits.dts,
-        )?;
+                .ok_or(Outcome::Errored(problems))?;
+        let instance = load_instance(&instance_path, &self.limits.xml).map_err(Outcome::Errored)?;
+        let resolved_instance = relative_path(&self.root, &instance_path);
+        let instance_base = resolved_instance
+            .as_deref()
+            .map_or_else(|| instance_ref.trim().to_owned(), parent_dir);
+        let dts = self
+            .load_dts(testcase_base, &instance_base, parsed, &instance)
+            .map_err(Outcome::Undecided)?;
         let validator = Validator::new(self.limits.rule_set, self.limits.validation);
         Ok(validator.validate(&instance, dts.as_ref()))
     }
+
+    /// Loads the DTS for one run: every `<schema>` of the testcase, or, when
+    /// there is none, every `schemaRef` of the instance. `<data>` references are
+    /// relative to the testcase document, `schemaRef` hrefs to the instance. A DTS
+    /// reference must resolve inside the suite ([`rules::PATH_ESCAPE`],
+    /// [`rules::REMOTE_URI`]). Every reference is confined to the suite root
+    /// before the taxonomy resolver sees it, and every entry schema is
+    /// discovered together; `xs:include`/`xs:import` reach further documents.
+    ///
+    /// A reference the runner refuses or a schema the SDK cannot load is
+    /// returned as an undecided diagnostic: the variation is reported
+    /// unsupported, never passed and never errored.
+    fn load_dts(
+        &self,
+        testcase_base: &str,
+        instance_base: &str,
+        parsed: &Testcase,
+        instance: &Instance,
+    ) -> Result<Option<Dts>, Vec<Diagnostic>> {
+        let (base, references): (&str, Vec<&str>) = if parsed.run.schemas.is_empty() {
+            (
+                instance_base,
+                instance
+                    .schema_refs
+                    .iter()
+                    .map(|schema_ref| schema_ref.href.trim())
+                    .filter(|href| !href.is_empty())
+                    .collect(),
+            )
+        } else {
+            (
+                testcase_base,
+                parsed.run.schemas.iter().map(|s| s.trim()).collect(),
+            )
+        };
+        if references.is_empty() {
+            return Ok(None);
+        }
+        if references.len() > self.limits.max_schemas {
+            return Err(vec![diagnostic(
+                rules::LIMIT_EXCEEDED,
+                format!(
+                    "variation names {} schemas, more than the {} accepted",
+                    references.len(),
+                    self.limits.max_schemas
+                ),
+            )]);
+        }
+        let mut paths = Vec::new();
+        for reference in references {
+            let mut problems = Vec::new();
+            let Some(path) = paths::resolve_local(&self.root, base, reference, &mut problems)
+            else {
+                let mut diagnostics = vec![diagnostic(
+                    rules::UNDECIDED,
+                    format!("schema reference {reference:?} cannot be loaded by the runner"),
+                )];
+                diagnostics.extend(problems);
+                return Err(diagnostics);
+            };
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        let mut builder = DtsBuilder::new(&self.root).map_err(|error| vec![error])?;
+        builder.limits(self.limits.dts.clone());
+        let mut dts: Option<Dts> = None;
+        for path in paths {
+            let entry =
+                relative_path(&self.root, &path).unwrap_or_else(|| path.display().to_string());
+            let discovered = builder.discover(&entry).map_err(|error| {
+                vec![Diagnostic::new(
+                    xbrl_core::diagnostic::RuleId::new(rules::UNDECIDED).expect("static rule id"),
+                    error.severity(),
+                    format!("DTS {entry:?} could not be loaded by the SDK: {error}"),
+                    error.span(),
+                )]
+            })?;
+            // Every entry schema must load; the first one supplies the concepts
+            // the validator resolves against. `xbrl-taxonomy` exposes no way to
+            // union two discovered DTS values, so further schemas are validated
+            // for loadability and their concepts are not merged.
+            if dts.is_none() {
+                dts = Some(discovered);
+            }
+        }
+        Ok(dts)
+    }
+}
+
+/// Why one variation produced no validator report.
+enum Outcome {
+    /// The input exists but the runner or the SDK cannot decide it.
+    Undecided(Vec<Diagnostic>),
+    /// The suite input is unusable (escaping reference, unreadable or malformed
+    /// file).
+    Errored(Vec<Diagnostic>),
 }
 
 fn load_instance(path: &Path, limits: &Limits) -> Result<Instance, Vec<Diagnostic>> {
@@ -461,52 +600,6 @@ fn load_instance(path: &Path, limits: &Limits) -> Result<Instance, Vec<Diagnosti
         )]
     })?;
     parse_instance(file, limits.clone()).map_err(|error| vec![error])
-}
-
-/// Loads the DTS for one run: every `<schema>` of the testcase, or, when there
-/// is none, the schemaRef of the instance. Schema references are confined to the
-/// suite root before the taxonomy resolver sees them; a schema the SDK cannot
-/// load marks the variation unsupported rather than failing the instance.
-fn load_dts(
-    root: &Path,
-    testcase_base: &str,
-    run: &suite::Run,
-    instance: &Instance,
-    limits: &DtsLimits,
-) -> Result<Option<Dts>, Vec<Diagnostic>> {
-    let references: Vec<String> = if run.schemas.is_empty() {
-        instance
-            .schema_refs
-            .iter()
-            .map(|schema_ref| combine(testcase_base, schema_ref.href.trim()))
-            .collect()
-    } else {
-        run.schemas
-            .iter()
-            .map(|schema| combine(testcase_base, schema.trim()))
-            .collect()
-    };
-    if references.is_empty() {
-        return Ok(None);
-    }
-    let first = references.first().expect("non-empty");
-    let mut problems = Vec::new();
-    let Some(path) = paths::resolve_local(root, "", first, &mut problems) else {
-        return Err(problems);
-    };
-    let mut builder = DtsBuilder::new(root).map_err(|error| vec![error])?;
-    builder.limits(limits.clone());
-    let entry = relative_path(root, &path).unwrap_or_else(|| first.clone());
-    match builder.discover(&entry) {
-        Ok(dts) => Ok(Some(dts)),
-        Err(error) => Err(vec![Diagnostic::new(
-            xbrl_core::diagnostic::RuleId::new(rules::UNSUPPORTED_STRUCTURE)
-                .expect("static rule id"),
-            error.severity(),
-            format!("DTS {entry:?} could not be loaded by the SDK: {error}"),
-            error.span(),
-        )]),
-    }
 }
 
 fn rule_ids(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -530,6 +623,14 @@ fn classify(
             .map(|d| d.rule().as_str().to_owned())
             .collect(),
     );
+    let undecided = report
+        .findings()
+        .iter()
+        .any(|d| is_undecided_rule(d.rule().as_str()));
+    if undecided {
+        base.actual.push(rules::UNDECIDED.to_owned());
+        base.actual = sorted(base.actual);
+    }
     base.status = match expected {
         ExpectedResult::Table { .. } => {
             base.actual.push(rules::UNSUPPORTED_STRUCTURE.to_owned());
@@ -537,11 +638,7 @@ fn classify(
             Status::Unsupported
         }
         ExpectedResult::Valid => {
-            if report
-                .findings()
-                .iter()
-                .any(|d| is_undecided_rule(d.rule().as_str()))
-            {
+            if undecided {
                 Status::Unsupported
             } else if report.is_clean() {
                 Status::Passed
@@ -567,6 +664,7 @@ fn classify(
                 {
                     Status::Passed
                 }
+                Some(_) if undecided => Status::Unsupported,
                 Some(_) => Status::Failed,
             }
         }

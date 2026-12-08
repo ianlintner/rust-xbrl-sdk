@@ -24,12 +24,12 @@ fn ids(case: &xbrl_conformance::CaseOutcome) -> Vec<&str> {
 #[test]
 fn smoke_suite_counts_are_exact() {
     let report = run();
-    assert_eq!(report.total(), 5, "{:?}", report.cases);
+    assert_eq!(report.total(), 6, "{:?}", report.cases);
     assert_eq!(report.passed(), 2, "{:?}", report.cases);
     assert_eq!(report.failed(), 1, "{:?}", report.cases);
     assert_eq!(report.unsupported(), 1, "{:?}", report.cases);
-    assert_eq!(report.errored(), 1, "{:?}", report.cases);
-    // One errored variation exists, so the run is not clean by construction and
+    assert_eq!(report.errored(), 2, "{:?}", report.cases);
+    // Two errored variations exist, so the run is not clean by construction and
     // is_clean() must say so.
     assert!(!report.is_clean());
     assert_eq!(
@@ -89,11 +89,26 @@ fn unmapped_error_code_is_unsupported_never_passed() {
 #[test]
 fn malformed_testcase_is_errored_with_its_rule() {
     let report = run();
-    let case = report.case("errored.xml##0").expect("errored case");
+    let case = report
+        .case("errored.xml#smoke-errored#0")
+        .expect("errored case");
     assert_eq!(case.status, Status::Errored);
     assert_eq!(ids(case), ["xbrl-xml:malformed"]);
     assert!(case.expected.is_empty());
     assert_eq!(case.testcase.as_deref(), Some("errored.xml"));
+}
+
+#[test]
+fn empty_error_expectation_is_errored_never_passed() {
+    // The instance is clean; an empty `<error>` names no code, so it must not be
+    // read as "<result/>" (which would report this case passed).
+    let report = run();
+    let case = report
+        .case("empty-expectation.xml#smoke-empty-expectation#0")
+        .expect("empty expectation case");
+    assert_eq!(case.status, Status::Errored);
+    assert_eq!(ids(case), ["xbrl-conformance:empty-expectation"]);
+    assert!(case.expected.is_empty(), "{case:?}");
 }
 
 #[test]
@@ -109,7 +124,8 @@ fn case_order_and_content_are_deterministic() {
             "fail.xml#smoke-resolved-reference#0",
             "expected-failure.xml#smoke-failed-outcome#0",
             "unsupported.xml#smoke-unsupported#0",
-            "errored.xml##0",
+            "empty-expectation.xml#smoke-empty-expectation#0",
+            "errored.xml#smoke-errored#0",
         ]
     );
 }

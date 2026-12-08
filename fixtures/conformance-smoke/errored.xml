@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Authored (intentionally malformed): <result> is never closed, so the
      testcase cannot be parsed. The runner must report one errored variation
-     with xbrl-conformance:malformed. -->
+     with xbrl-xml:malformed. -->
 <testcase xmlns="http://xbrl.org/2006/conformance"
           name="smoke-errored"
           description="Malformed testcase document.">

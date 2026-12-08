@@ -25,6 +25,17 @@ pub const INVALID_STRUCTURE: &str = "xbrl-conformance:invalid-structure";
 /// An XBRL error code has no `xbrl-validate:*` equivalent; the case cannot be
 /// decided and is reported as unsupported, never as passing.
 pub const UNSUPPORTED_ERROR_CODE: &str = "xbrl-conformance:unsupported-error-code";
+/// The variation cannot be decided because the runner or the SDK had no
+/// complete input: a DTS that the SDK could not load, more than one `<data>`
+/// run, or an input whose load produced an `xbrl-validate:unsupported` or
+/// `xbrl-validate:limit-exceeded` finding. Reported as unsupported, never as
+/// passing and never as errored.
+pub const UNDECIDED: &str = "xbrl-conformance:undecided";
+/// A `<result>` that declares neither an `<error>` code nor a `<table>` but is
+/// not an empty element either (for example `<result><error/></result>` or
+/// `<result><table/></table></result>`) is a broken expectation, not a claim
+/// that the instance is error-free. Reported as errored.
+pub const EMPTY_EXPECTATION: &str = "xbrl-conformance:empty-expectation";
 
 /// Every rule id this crate can emit, for exhaustive checks and documentation.
 pub const ALL: &[&str] = &[
@@ -37,6 +48,8 @@ pub const ALL: &[&str] = &[
     LIMIT_EXCEEDED,
     INVALID_STRUCTURE,
     UNSUPPORTED_ERROR_CODE,
+    UNDECIDED,
+    EMPTY_EXPECTATION,
 ];
 
 #[cfg(test)]

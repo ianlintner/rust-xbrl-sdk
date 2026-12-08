@@ -7,5 +7,6 @@
   <testcase uri="fail.xml"/>
   <testcase uri="expected-failure.xml"/>
   <testcase uri="unsupported.xml"/>
+  <testcase uri="empty-expectation.xml"/>
   <testcase uri="errored.xml"/>
 </testcases>

@@ -18,11 +18,12 @@ specification and its pass counts say nothing about standards coverage.
 | `fail.xml` | `smoke-resolved-reference` | `passed` | Fact with an undefined `contextRef`; the declared `xbrl:idUnresolved` maps to `xbrl-validate:unresolved-reference`. |
 | `expected-failure.xml` | `smoke-failed-outcome` | `failed` | The instance is clean but the testcase claims `xbrl:idUnresolved`; the suite and the SDK disagree. |
 | `unsupported.xml` | `smoke-unsupported` | `unsupported` | Declares `xbrldie:PrimaryItemDimensionallyInvalidError` (XBRL Dimensions), for which the SDK has no equivalent; never counted as passed. |
-| `errored.xml` | (unparseable) | `errored` | `<result>` is never closed; the runner reports `xbrl-conformance:malformed`. |
+| `empty-expectation.xml` | `smoke-empty-expectation` | `errored` | Declares `<error/>` with no code — a broken expectation. It is **not** read as "no error expected" (which would report the clean instance as passed); the runner reports `xbrl-conformance:empty-expectation`. |
+| `errored.xml` | `smoke-errored` | `errored` | `<result>` is never closed; the bounded reader reports `xbrl-xml:malformed`. |
 
 `dts/smoke.xsd` is the shared local schema, `dts/pass-instance.xml` and
 `dts/unresolved-instance.xml` the instances. `errored.xml` is deliberately not
 well-formed and must stay that way.
 
 Exact expectations live in `crates/xbrl-conformance/tests/smoke_suite.rs`
-(counts: 5 variations, 2 passed, 1 failed, 1 unsupported, 1 errored, not clean).
+(counts: 6 variations, 2 passed, 1 failed, 1 unsupported, 2 errored, not clean).

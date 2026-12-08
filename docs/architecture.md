@@ -98,16 +98,40 @@ Decision:
   `xbrl-validate:*` rule ids by a small explicit table; an unmapped code is
   `unsupported`, never `passed`. `SuiteReport::is_clean()` is true only when
   `errored == 0`, so it cannot hide a failed or unsupported run.
+* A `<result>` is only read as "no error expected" when it is empty. A result
+  that declares an empty `<error/>` or a `<table>` with no `<tr>` is a broken
+  expectation and is reported `errored` with
+  `xbrl-conformance:empty-expectation` — it is never folded into `Valid` and
+  so can never be reported `passed`.
+* A variation whose inputs exist but cannot be decided — a schema reference the
+  runner cannot confine or load, a DTS `xbrl-taxonomy` cannot discover, or a
+  validator report carrying `xbrl-validate:unsupported` /
+  `xbrl-validate:limit-exceeded` while a mapped rule is missing — is `unsupported`
+  with `xbrl-conformance:undecided`, not `errored`. `errored` is reserved for
+  unusable input (malformed testcase, escaping reference, unreadable or
+  unparsable instance) and for a `<table>`-less, `<error>`-less result.
+* `schemaRef` hrefs of an instance that the testcase's `<data>` does not
+  override resolve against the instance's own directory; `<schema>` entries
+  resolve against the testcase's directory. Every entry schema is discovered so
+  an unloadable one fails the variation closed instead of being ignored. The
+  documented gap: `xbrl-taxonomy` has no way to union two discovered DTS values,
+  so only the first entry schema supplies concepts to the validator (all are
+  still checked for loadability).
 * Suite input is confined: references are resolved lexically before I/O,
   `..` escapes and absolute paths are rejected, non-`file` schemes are rejected,
   the canonical path must stay under the canonical root (symlink-safe), and the
   index, testcase, instance and schema budgets are explicit and fail closed.
+  The testcase budget counts testcase documents, not the variations they
+  contain.
 
 Consequences: suite coverage is reported per variation and may stay at
 `unsupported` for whole families (Dimensions, Inline, Formula, calculations 1.1)
-until the corresponding validator rules exist. The support matrix keeps its
-"0 executed suite cases" statement for every standard: this ticket adds the
-runner and an authored smoke suite, not evidence about standards.
+until the corresponding validator rules exist. Real XBRL-CONF testcase documents
+use `<result expected="…">`, `<xsd>` and readMeFirst attributes that this
+runner does not interpret, so ticket 1 reports those variations as
+`unsupported`/`errored` structure rather than judging them. The support matrix
+keeps its "0 executed suite cases" statement for every standard: this ticket adds
+the runner and an authored smoke suite, not evidence about standards.
 
 ## Adding a crate
 
