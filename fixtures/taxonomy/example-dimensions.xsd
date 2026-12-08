@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository from XBRL Dimensions 1.0 Recommendation
+     2012-01-25 §§2-3 (xbrldt:hypercubeItem, xbrldt:dimensionItem,
+     xbrldt:typedDomainRef, definition linkbase arcroles); no external content. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:ex="http://example.com/dimensions"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/dimensions"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="example-definition.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="ProductRevenue" id="ProductRevenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="SegmentRevenue" id="SegmentRevenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="RevenueByProduct" id="RevenueByProduct" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="RevenueBySegment" id="RevenueBySegment" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="ProductDimension" id="ProductDimension" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:dimensionItem"/>
+  <xs:element name="RegionDimension" id="RegionDimension" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:dimensionItem"/>
+  <xs:element name="PeriodDimension" id="PeriodDimension" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:dimensionItem"
+              xbrldt:typedDomainRef="#PeriodDomain"/>
+  <xs:element name="PeriodDomain" id="PeriodDomain" type="xs:date"/>
+  <xs:element name="AllProducts" id="AllProducts" type="xs:string" abstract="true"/>
+  <xs:element name="Widgets" id="Widgets" type="xs:string" abstract="false"/>
+  <xs:element name="Gadgets" id="Gadgets" type="xs:string" abstract="false"/>
+  <xs:element name="AllRegions" id="AllRegions" type="xs:string" abstract="true"/>
+  <xs:element name="North" id="North" type="xs:string" abstract="false"/>
+  <xs:element name="South" id="South" type="xs:string" abstract="false"/>
+  <xs:element name="East" id="East" type="xs:string" abstract="false"/>
+</xs:schema>

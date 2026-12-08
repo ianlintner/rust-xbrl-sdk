@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: a typed dimension cannot have a default member
+     (XBRL Dimensions 1.0 §2.1 and §3.2.4). -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/dimensions/broken"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="dimension-default-typed.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Item" id="Item" type="xs:decimal" substitutionGroup="xbrli:item" abstract="false" nillable="true" xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="Hypercube" id="Hypercube" type="xs:string" abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="TypedDim" id="TypedDim" type="xs:string" abstract="true" substitutionGroup="xbrldt:dimensionItem" xbrldt:typedDomainRef="#TypedDomain"/>
+  <xs:element name="TypedDomain" id="TypedDomain" type="xs:date"/>
+</xs:schema>

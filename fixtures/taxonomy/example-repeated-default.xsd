@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored positive fixture for a repeated default member
+     (XBRL Dimensions 1.0 §3.2.4; errata xbrldte:TooManyDefaultMembersError
+     limits the *member*, not the number of arcs). One explicit dimension has
+     the same dimension-default arc in three extended link roles, as filer
+     extension taxonomies do when each statement repeats the default. The
+     default member also has domain-member children, declared in yet another
+     extended link role, so the member tree below the default is walked. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/dimensions/repeated"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="example-repeated-default.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Item" id="Item" type="xs:decimal" substitutionGroup="xbrli:item" abstract="false" nillable="true" xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="Hypercube" id="Hypercube" type="xs:string" abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="RegionDimension" id="RegionDimension" type="xs:string" abstract="true" substitutionGroup="xbrldt:dimensionItem"/>
+  <xs:element name="AllRegions" id="AllRegions" type="xs:string" abstract="true"/>
+  <xs:element name="North" id="North" type="xs:string" abstract="true"/>
+  <xs:element name="NorthEast" id="NorthEast" type="xs:string" abstract="true"/>
+  <xs:element name="South" id="South" type="xs:string" abstract="true"/>
+</xs:schema>

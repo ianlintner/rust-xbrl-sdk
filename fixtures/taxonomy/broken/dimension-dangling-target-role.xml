@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: the hypercube-dimension arc's xbrldt:targetRole
+     names http://example.com/role/does-not-exist, which no definition extended
+     link in this DTS uses. The dimension-domain arc sits in the source role. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+               xmlns:xlink="http://www.w3.org/1999/xlink">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/broken">
+    <link:loc xlink:type="locator" xlink:href="dimension-dangling-target-role.xsd#Item" xlink:label="item"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-dangling-target-role.xsd#Hypercube" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-dangling-target-role.xsd#Dim" xlink:label="dim"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-dangling-target-role.xsd#Domain" xlink:label="domain"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-dangling-target-role.xsd#Member" xlink:label="member"/>
+    <link:definitionArc xlink:type="arc" xlink:from="item" xlink:to="hc"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1" xbrldt:contextElement="scenario"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="dim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"
+        xbrldt:targetRole="http://example.com/role/does-not-exist"/>
+    <link:definitionArc xlink:type="arc" xlink:from="dim" xlink:to="domain"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="domain" xlink:to="member"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1"/>
+  </link:definitionLink>
+</link:linkbase>

@@ -38,6 +38,7 @@ use xbrl_xml::reader::{StartElement, XmlEvent, XmlReader};
 use xbrl_xml::resolver::{DocumentRoot, ResolvedFile, Resolver};
 use xbrl_xml::uri::Uri;
 
+use crate::dimensions::{self, DimensionModel};
 pub use crate::model::LinkbaseKind;
 use crate::model::{
     Concept, DiscoveredDocument, DocumentKind, Elr, GraphChild, Label, Relationship, TypeDefinition,
@@ -45,13 +46,18 @@ use crate::model::{
 use crate::rules;
 
 const XS: &str = "http://www.w3.org/2001/XMLSchema";
+const XBRL_DT: &str = "http://xbrl.org/2005/xbrldt";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const STANDARD_LABEL_ROLE: &str = "http://www.xbrl.org/2003/role/label";
 const PARENT_CHILD: &str = "http://www.xbrl.org/2003/arcrole/parent-child";
 const SUMMATION_ITEM: &str = "http://www.xbrl.org/2003/arcrole/summation-item";
 const CONCEPT_LABEL: &str = "http://www.xbrl.org/2003/arcrole/concept-label";
 
-fn diagnostic(rule: &str, message: impl Into<String>, span: Option<SourceSpan>) -> Diagnostic {
+pub(crate) fn diagnostic(
+    rule: &str,
+    message: impl Into<String>,
+    span: Option<SourceSpan>,
+) -> Diagnostic {
     Diagnostic::new(
         RuleId::new(rule).expect("a static rule id"),
         Severity::Error,
@@ -304,6 +310,28 @@ impl Discovery<'_> {
                     ));
                 }
             }
+            for (id, name) in &schema.element_ids {
+                // An element id is also an XML ID; an id that names no
+                // representable QName cannot be an arc target. Ids already
+                // counted as concepts/types are not counted again.
+                if schema.ids.contains_key(id) {
+                    // Already indexed once, with its concept or type name.
+                    continue;
+                }
+                if name.is_none() {
+                    continue;
+                }
+                if ids
+                    .insert((document.path.clone(), id.clone()), name.clone())
+                    .is_some()
+                {
+                    return Err(diagnostic(
+                        rules::DUPLICATE_ID,
+                        format!("XML ID {id:?} is declared more than once in {uri}"),
+                        None,
+                    ));
+                }
+            }
             for concept in &schema.concepts {
                 count += 1;
                 check_limit(count, max)?;
@@ -390,6 +418,20 @@ impl Discovery<'_> {
                 // Label associations come only from concept-label arcs
                 // (XBRL 2.1 §5.2.2.3); an orphan resource is not a label.
                 for arc in &link.arcs {
+                    if arc.kind == LinkbaseKind::Definition
+                        && !dimensions::is_dimensional_arcrole(&arc.arcrole)
+                    {
+                        // Every definition arc this crate cannot interpret is
+                        // a typed error: dimensions are never half-read.
+                        return Err(arc_error(
+                            rules::UNSUPPORTED,
+                            format!(
+                                "definition arcrole {:?} is not an XBRL Dimensions 1.0 arcrole",
+                                arc.arcrole
+                            ),
+                            arc.span,
+                        ));
+                    }
                     // use="prohibited" and non-default priority change the
                     // network (XBRL 2.1 §3.5.3.9.7.4); accepting them as plain
                     // edges would report relationships the taxonomy forbids.
@@ -467,6 +509,10 @@ impl Discovery<'_> {
                                 weight: arc.weight.unwrap_or(1.0),
                                 preferred_label: arc.preferred_label.clone(),
                                 arcrole: arc.arcrole.clone(),
+                                target_role: arc.target_role.clone(),
+                                context_element: arc.context_element.clone(),
+                                closed: arc.closed,
+                                usable: arc.usable,
                                 span: Some(arc.span),
                             });
                         }
@@ -514,6 +560,17 @@ impl Discovery<'_> {
             .enumerate()
             .map(|(i, concept)| (concept.name.to_clark(), i))
             .collect();
+        dts.dimensions =
+            crate::dimensions_build::build_dimensions(&crate::dimensions_build::BuildInput {
+                parsed: &self.parsed,
+                concepts: &dts.concepts,
+                concept_index: &dts.concept_index,
+                ids: &ids,
+                alias_paths: &alias_paths,
+                aliases: &self.aliases,
+                relationships: &dts.relationships,
+                max_items: max,
+            })?;
         dts.types = types.into_values().collect();
         dts.labels.sort_by(|a, b| {
             (&a.concept.to_clark(), &a.role, &a.lang, &a.text).cmp(&(
@@ -528,7 +585,7 @@ impl Discovery<'_> {
     }
 }
 
-fn check_limit(count: usize, max: usize) -> Result<(), Diagnostic> {
+pub(crate) fn check_limit(count: usize, max: usize) -> Result<(), Diagnostic> {
     if count > max {
         Err(diagnostic(
             rules::LIMIT_ITEMS,
@@ -548,7 +605,7 @@ fn locator_error(href: &str, span: SourceSpan) -> Diagnostic {
     )
 }
 
-fn arc_error(rule: &str, message: impl Into<String>, span: SourceSpan) -> Diagnostic {
+pub(crate) fn arc_error(rule: &str, message: impl Into<String>, span: SourceSpan) -> Diagnostic {
     diagnostic(rule, message, Some(span))
 }
 
@@ -605,6 +662,7 @@ pub struct Dts {
     types: Vec<TypeDefinition>,
     labels: Vec<Label>,
     relationships: Vec<Relationship>,
+    dimensions: DimensionModel,
 }
 
 impl Dts {
@@ -795,6 +853,15 @@ impl Dts {
     pub fn relationships(&self) -> &[Relationship] {
         &self.relationships
     }
+
+    /// The XBRL Dimensions 1.0 model discovered from definition linkbases.
+    ///
+    /// An empty model means the DTS declared no dimensional constructs. See
+    /// [`crate::dimensions`] for the extension-only scope.
+    #[must_use]
+    pub fn dimensions(&self) -> &DimensionModel {
+        &self.dimensions
+    }
 }
 
 impl PartialEq for Dts {
@@ -804,12 +871,13 @@ impl PartialEq for Dts {
             && self.types == other.types
             && self.labels == other.labels
             && self.relationships == other.relationships
+            && self.dimensions == other.dimensions
     }
 }
 impl Eq for Dts {}
 
 #[derive(Debug, Clone)]
-enum ParsedDocument {
+pub(crate) enum ParsedDocument {
     Schema(ParsedSchema),
     Linkbase(ParsedLinkbase),
 }
@@ -821,23 +889,40 @@ struct Reference {
 }
 
 #[derive(Debug, Clone, Default)]
-struct ParsedSchema {
+pub(crate) struct ParsedSchema {
     references: Vec<Reference>,
     concepts: Vec<Concept>,
     types: Vec<TypeDefinition>,
     /// Document-scoped XML IDs. `None` means an id on a nested element that
     /// does not name a top-level concept or type (not a valid arc target).
     ids: HashMap<String, Option<QName>>,
+    /// Top-level element ids. `None` means an element id whose name is not a
+    /// representable QName; both kinds resolve `xbrldt:typedDomainRef`.
+    pub(crate) element_ids: HashMap<String, Option<QName>>,
+    /// Concepts carrying `xbrldt:typedDomainRef`, in document order.
+    pub(crate) typed_domains: Vec<RawTypedDomain>,
+}
+
+/// One `xbrldt:typedDomainRef` declaration as parsed, with the document scope
+/// needed to resolve its fragment after discovery has collected every XML ID.
+#[derive(Debug, Clone)]
+pub(crate) struct RawTypedDomain {
+    pub(crate) concept: QName,
+    /// Raw `xbrldt:typedDomainRef` value (URI with fragment).
+    pub(crate) reference: String,
+    /// In-scope base at the declaring element.
+    pub(crate) base: Uri,
+    pub(crate) span: SourceSpan,
 }
 
 #[derive(Debug, Clone, Default)]
-struct ParsedLinkbase {
+pub(crate) struct ParsedLinkbase {
     references: Vec<Reference>,
     links: Vec<ParsedExtendedLink>,
 }
 
 #[derive(Debug, Clone, Default)]
-struct ParsedExtendedLink {
+pub(crate) struct ParsedExtendedLink {
     elr: String,
     locs: Vec<ParsedLocator>,
     resources: Vec<ParsedLabelResource>,
@@ -845,7 +930,7 @@ struct ParsedExtendedLink {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedLocator {
+pub(crate) struct ParsedLocator {
     label: String,
     href: String,
     /// In-scope base at the locator, used to resolve the href document.
@@ -854,7 +939,7 @@ struct ParsedLocator {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedLabelResource {
+pub(crate) struct ParsedLabelResource {
     label: String,
     role: String,
     lang: Option<String>,
@@ -862,7 +947,7 @@ struct ParsedLabelResource {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedArc {
+pub(crate) struct ParsedArc {
     from: String,
     to: String,
     kind: LinkbaseKind,
@@ -874,6 +959,11 @@ struct ParsedArc {
     priority_value: Option<String>,
     prohibited: bool,
     priority: bool,
+    /// XBRL Dimensions 1.0 arc attributes, retained verbatim.
+    target_role: Option<String>,
+    context_element: Option<String>,
+    closed: Option<bool>,
+    usable: Option<bool>,
     span: SourceSpan,
 }
 
@@ -1040,6 +1130,29 @@ fn parse_schema<R: std::io::Read>(
                     let name = QName::new(None, &target_namespace, name_local).map_err(|e| {
                         diagnostic(rules::INVALID_QNAME, e.to_string(), Some(start.span))
                     })?;
+                    if let Some(id) = id {
+                        let name_for_id =
+                            QName::new(None, &target_namespace.clone(), name_local).ok();
+                        schema.element_ids.insert(id.to_owned(), name_for_id);
+                    }
+                    // XBRL Dimensions 1.0 §2.1: only a concept may name a typed
+                    // domain. The reference is resolved after discovery,
+                    // because the domain element may live in another schema.
+                    if let Some(reference) = attr(&start, Some(XBRL_DT), "typedDomainRef") {
+                        Uri::parse(reference).map_err(|e| {
+                            diagnostic(rules::INVALID_STRUCTURE, e.to_string(), Some(start.span))
+                        })?;
+                        schema.typed_domains.push(RawTypedDomain {
+                            concept: name.clone(),
+                            reference: reference.to_owned(),
+                            base: bases
+                                .last()
+                                .expect("the entry base is always present")
+                                .clone(),
+                            span: start.span,
+                        });
+                    }
+
                     let type_name = match attr(&start, None, "type") {
                         Some(lexical) => resolve_qname(lexical, namespaces, start.span)?,
                         None => QName::new(None, XS, "anyType").expect("static qname"),
@@ -1145,7 +1258,10 @@ fn parse_linkbase<R: std::io::Read>(
                 let local = start.name.local_name();
                 if in_linkbase
                     && depth == 2
-                    && matches!(local, "labelLink" | "presentationLink" | "calculationLink")
+                    && matches!(
+                        local,
+                        "labelLink" | "presentationLink" | "calculationLink" | "definitionLink"
+                    )
                 {
                     if extended.is_some() {
                         return Err(diagnostic(
@@ -1198,11 +1314,15 @@ fn parse_linkbase<R: std::io::Read>(
                             },
                         ));
                     } else if in_linkbase
-                        && matches!(local, "labelArc" | "presentationArc" | "calculationArc")
+                        && matches!(
+                            local,
+                            "labelArc" | "presentationArc" | "calculationArc" | "definitionArc"
+                        )
                     {
                         let kind = match local {
                             "labelArc" => LinkbaseKind::Label,
                             "presentationArc" => LinkbaseKind::Presentation,
+                            "definitionArc" => LinkbaseKind::Definition,
                             _ => LinkbaseKind::Calculation,
                         };
                         let order = attr(&start, None, "order")
@@ -1230,12 +1350,30 @@ fn parse_linkbase<R: std::io::Read>(
                                     LinkbaseKind::Presentation => PARENT_CHILD,
                                     LinkbaseKind::Calculation => SUMMATION_ITEM,
                                     LinkbaseKind::Label => CONCEPT_LABEL,
+                                    // A definition arc without an arcrole is
+                                    // meaningless; keep the empty marker so
+                                    // the DTS layer reports it as unsupported.
+                                    LinkbaseKind::Definition => "",
                                 })
                                 .to_owned(),
                             order,
                             weight,
                             preferred_label: attr(&start, None, "preferredLabel")
                                 .map(str::to_owned),
+                            // XBRL Dimensions 1.0: usable, contextElement,
+                            // closed and targetRole are global attributes in
+                            // the xbrldt namespace (xbrldt-2005.xsd), written
+                            // `xbrldt:usable="false"` etc. on XBRL 2.1 arcs.
+                            target_role: attr(&start, Some(XBRL_DT), "targetRole")
+                                .map(str::to_owned),
+                            context_element: attr(&start, Some(XBRL_DT), "contextElement")
+                                .map(str::to_owned),
+                            closed: attr(&start, Some(XBRL_DT), "closed")
+                                .map(|value| parse_boolean(value, "xbrldt:closed", start.span))
+                                .transpose()?,
+                            usable: attr(&start, Some(XBRL_DT), "usable")
+                                .map(|value| parse_boolean(value, "xbrldt:usable", start.span))
+                                .transpose()?,
                             use_value,
                             priority_value,
                             prohibited,
@@ -1279,6 +1417,18 @@ fn required_xlink<'a>(element: &'a StartElement, local: &str) -> Result<&'a str,
     })
 }
 
+fn parse_boolean(value: &str, attribute: &str, span: SourceSpan) -> Result<bool, Diagnostic> {
+    match value {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(diagnostic(
+            rules::INVALID_STRUCTURE,
+            format!("definition arc `{attribute}`={value:?} is not an xs:boolean"),
+            Some(span),
+        )),
+    }
+}
+
 fn parse_decimal(value: &str) -> Result<f64, Diagnostic> {
     // xs:decimal (XML Schema 1.0 §3.2.3) is a finite base-10 number with no
     // exponent and no INF/NaN lexical forms. Parse strictly, then verify the
@@ -1308,4 +1458,8 @@ fn parse_decimal(value: &str) -> Result<f64, Diagnostic> {
             None,
         )
     })
+}
+
+pub(crate) fn empty_span() -> SourceSpan {
+    SourceSpan::new(0, 0).expect("the empty span is always valid")
 }
