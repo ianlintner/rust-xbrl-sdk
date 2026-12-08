@@ -1,4 +1,4 @@
-//! Argument parsing tests for the three implemented subcommands.
+//! Argument parsing tests for the four implemented subcommands.
 //!
 //! Usage errors are values, not process exits: `run` captures them so the
 //! binary, integration tests and future library callers see identical text.
@@ -199,6 +199,7 @@ fn help_texts_document_the_real_flags() {
     assert!(global.contains("parse"), "{global}");
     assert!(global.contains("validate"), "{global}");
     assert!(global.contains("render"), "{global}");
+    assert!(global.contains("conformance"), "{global}");
     let render = xbrl_cli::args::help(Some(Topic::Render));
     assert!(render.contains("--dts"), "{render}");
     assert!(render.contains("--entry"), "{render}");
@@ -206,4 +207,81 @@ fn help_texts_document_the_real_flags() {
     let validate = xbrl_cli::args::help(Some(Topic::Validate));
     assert!(validate.contains("--dts"), "{validate}");
     assert!(!validate.contains("--format"), "{validate}");
+    let conformance = xbrl_cli::args::help(Some(Topic::Conformance));
+    assert!(conformance.contains("--suite <DIR>"), "{conformance}");
+    assert!(!conformance.contains("--dts"), "{conformance}");
+    assert!(!conformance.contains("--format"), "{conformance}");
+}
+
+#[test]
+fn conformance_requires_suite_and_takes_global_json() {
+    assert_eq!(
+        ok(&["conformance", "--suite", "fixtures/conformance-smoke"]),
+        Command::Conformance(xbrl_cli::args::ConformanceArgs {
+            suite: "fixtures/conformance-smoke".to_owned(),
+            json: false,
+        })
+    );
+    assert_eq!(
+        ok(&["--json", "conformance", "--suite", "dir"]),
+        Command::Conformance(xbrl_cli::args::ConformanceArgs {
+            suite: "dir".to_owned(),
+            json: true,
+        })
+    );
+    assert_eq!(
+        ok(&["conformance", "--suite", "dir", "--json"]),
+        Command::Conformance(xbrl_cli::args::ConformanceArgs {
+            suite: "dir".to_owned(),
+            json: true,
+        })
+    );
+    assert_eq!(
+        ok(&["conformance", "--help"]),
+        Command::Help(Some(Topic::Conformance))
+    );
+    assert_eq!(Topic::Conformance.as_str(), "conformance");
+}
+
+#[test]
+fn conformance_usage_errors_are_explicit() {
+    assert_eq!(
+        err(&["conformance"]),
+        "`conformance` requires --suite <DIR>"
+    );
+    assert_eq!(
+        err(&["conformance", "--suite"]),
+        "`--suite` requires a value"
+    );
+    assert_eq!(
+        err(&["conformance", "--suite", ""]),
+        "`--suite` requires a non-empty directory"
+    );
+    // A bare positional is never silently treated as the suite directory.
+    assert_eq!(
+        err(&["conformance", "fixtures/conformance-smoke"]),
+        "`conformance` requires --suite <DIR>; got positional `fixtures/conformance-smoke` \
+         (did you mean `--suite fixtures/conformance-smoke`?)"
+    );
+    assert_eq!(
+        err(&["conformance", "--suite", "dir", "extra"]),
+        "unexpected argument `extra`"
+    );
+    // Suite runs no instance and loads no DTS: those flags stay rejected.
+    assert_eq!(
+        err(&[
+            "conformance",
+            "--suite",
+            "dir",
+            "--dts",
+            "fixtures/taxonomy",
+            "--entry",
+            "example.xsd"
+        ]),
+        "`--dts` is not valid for `conformance`"
+    );
+    assert_eq!(
+        err(&["validate", "a.xbrl", "--suite", "dir"]),
+        "`--suite` is not valid for `validate`"
+    );
 }

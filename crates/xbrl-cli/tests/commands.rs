@@ -257,3 +257,128 @@ fn unimplemented_is_gone_but_unknown_commands_still_fail_closed() {
     assert_eq!(value["exit_code"], 2);
     assert_eq!(value["error"], "unrecognized command `frobnicate`");
 }
+
+/// Writes a one-case suite that can be decided cleanly: the smoke suite's own
+/// DTS and instances are copied, and `<result/>` is expected to hold.
+///
+/// Returns the suite directory plus every file written, so the caller can
+/// remove them with [`remove`] once the run is over.
+fn clean_suite(tag: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    let smoke = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/conformance-smoke/dts");
+    let dir = std::env::temp_dir().join(format!("xbrl-cli-conf-{tag}-{}", std::process::id()));
+    let dts = dir.join("dts");
+    std::fs::create_dir_all(&dts).expect("scratch suite dir");
+    let mut written = Vec::new();
+    for name in ["smoke.xsd", "pass-instance.xml"] {
+        let target = dts.join(name);
+        std::fs::copy(smoke.join(name), &target).expect("copy dts file");
+        written.push(target);
+    }
+    let index = dir.join("testcases.xml");
+    std::fs::write(
+        &index,
+        "<?xml version=\"1.0\"?>\n\
+         <testcases xmlns=\"http://xbrl.org/2006/conformance\" name=\"cli-clean\">\n  \
+           <testcase uri=\"clean.xml\"/>\n\
+         </testcases>\n",
+    )
+    .expect("index");
+    written.push(index);
+    let case = dir.join("clean.xml");
+    std::fs::write(
+        &case,
+        "<?xml version=\"1.0\"?>\n\
+         <testcase xmlns=\"http://xbrl.org/2006/conformance\" name=\"clean-pass\">\n  \
+           <data><schema>dts/smoke.xsd</schema><instance>dts/pass-instance.xml</instance></data>\n  \
+           <result/>\n\
+         </testcase>\n",
+    )
+    .expect("testcase");
+    written.push(case);
+    (dir, written)
+}
+
+fn remove(files: &[std::path::PathBuf]) {
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+#[test]
+fn conformance_exits_zero_only_when_nothing_errored() {
+    let (dir, files) = clean_suite("clean");
+    let suite = dir.to_string_lossy().into_owned();
+    let outcome = run(["conformance", "--suite", suite.as_str()]);
+    remove(&files);
+    assert_eq!(
+        outcome.status(),
+        ExitStatus::Success,
+        "{}",
+        outcome.stderr()
+    );
+    assert_eq!(outcome.stderr(), "");
+    let stdout = outcome.stdout();
+    assert!(
+        stdout.starts_with(&format!(
+            "suite {suite}: 1 case(s) — passed 1, failed 0, unsupported 0, errored 0, is_clean true"
+        )),
+        "{stdout}"
+    );
+    let row = stdout
+        .lines()
+        .find(|line| line.starts_with("passed"))
+        .expect("a passed row");
+    assert!(row.contains("clean.xml#clean-pass#0"), "{row}");
+}
+
+#[test]
+fn conformance_json_counts_cover_every_case_and_failures_alone_exit_zero() {
+    // A one-case suite whose `<result>` claims an error the clean instance does
+    // not raise: `failed` is a decided outcome, so the exit code stays 0.
+    let (dir, files) = clean_suite("failed-only");
+    let case = dir.join("clean.xml");
+    std::fs::write(
+        &case,
+        "<?xml version=\"1.0\"?>\n\
+         <testcase xmlns=\"http://xbrl.org/2006/conformance\" name=\"contradiction\">\n  \
+           <data><schema>dts/smoke.xsd</schema><instance>dts/pass-instance.xml</instance></data>\n  \
+           <result><error>xbrl:idUnresolved</error></result>\n\
+         </testcase>\n",
+    )
+    .expect("testcase");
+    let suite = dir.to_string_lossy().into_owned();
+    let outcome = run(["--json", "conformance", "--suite", suite.as_str()]);
+    remove(&files);
+    assert_eq!(
+        outcome.status(),
+        ExitStatus::Success,
+        "{}",
+        outcome.stderr()
+    );
+    let value = json(&outcome);
+    assert_eq!(value["command"], "conformance");
+    assert_eq!(value["status"], "ok");
+    assert_eq!(value["exit_code"], 0);
+    assert_eq!(value["input"]["path"], serde_json::json!(suite));
+    assert_eq!(value["diagnostics"], serde_json::json!([]));
+    assert_eq!(value["error"], serde_json::Value::Null);
+    assert_eq!(value["output"], serde_json::Value::Null);
+    let summary = &value["summary"];
+    assert_eq!(summary["suite"], serde_json::json!(suite));
+    let counts = &summary["counts"];
+    assert_eq!(counts["total"], 1);
+    assert_eq!(counts["passed"], 0);
+    assert_eq!(counts["failed"], 1);
+    assert_eq!(counts["unsupported"], 0);
+    assert_eq!(counts["errored"], 0);
+    assert_eq!(counts["is_clean"], true);
+    let case = &summary["cases"][0];
+    assert_eq!(case["status"], "failed");
+    assert_eq!(case["testcase_uri"], "clean.xml");
+    assert_eq!(case["testcase"], "clean.xml");
+    assert_eq!(case["name"], "contradiction");
+    assert_eq!(case["instance"], "dts/pass-instance.xml");
+    assert_eq!(case["expected"], serde_json::json!(["xbrl:idUnresolved"]));
+    assert_eq!(case["actual"], serde_json::json!([]));
+}

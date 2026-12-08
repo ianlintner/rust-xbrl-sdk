@@ -2,10 +2,15 @@
 //!
 //! Each command runs locally: it reads an instance with `xbrl-xml`, optionally
 //! discovers a DTS with `xbrl-taxonomy`, then calls `xbrl-validate` or
-//! `xbrl-render`. No validation decision is made here and rendering never
+//! `xbrl-render`. `conformance` hands a local suite directory to
+//! `xbrl-conformance`, which runs the same validator over each testcase
+//! variation. No validation decision is made here and rendering never
 //! re-parses XML. Failures are typed diagnostics (parse/DTS/validation) or
 //! explicit input errors; neither is ever presented as a successful result.
 
+use std::fmt::Write as _;
+
+use xbrl_conformance::{SuiteReport, run_suite};
 use xbrl_core::diagnostic::{Diagnostic, Severity};
 use xbrl_core::instance::Instance;
 use xbrl_render::{
@@ -17,8 +22,11 @@ use xbrl_xml::instance::parse_instance;
 use xbrl_xml::limits::Limits;
 
 use crate::ExitStatus;
-use crate::args::{DtsArgs, Format, InstanceArgs, RenderArgs, ValidateArgs};
-use crate::json::{OutputView, ParseSummary, Summary, ValidateSummary};
+use crate::args::{ConformanceArgs, DtsArgs, Format, InstanceArgs, RenderArgs, ValidateArgs};
+use crate::json::{
+    ConformanceCase, ConformanceCounts, ConformanceSummary, OutputView, ParseSummary, Summary,
+    ValidateSummary,
+};
 
 /// Everything one command needs in order to be rendered as human or JSON text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +305,206 @@ pub(crate) fn render(args: RenderArgs) -> CommandResult {
             text,
         }),
     )
+}
+
+/// Runs `xbrl conformance --suite <DIR>`.
+///
+/// Handlers and output shape are exercised by `crates/xbrl-cli/tests/commands.rs`,
+/// `cli.rs` and `mvp_integration.rs`.
+pub(crate) fn conformance(args: ConformanceArgs) -> CommandResult {
+    let suite = args.suite.clone();
+    let report = match run_suite(&suite) {
+        Ok(report) => report,
+        // The root, its index or a suite-wide budget is unusable: nothing was
+        // executed, so this is an input failure, never a clean run.
+        Err(finding) => {
+            // `Diagnostic`'s Display is `<severity> [<rule>] <message>`, which
+            // already names the rule; the caller prefixes only `error:`.
+            let message = finding.to_string();
+            return CommandResult {
+                human_stdout: String::new(),
+                ..CommandResult::findings(
+                    "conformance",
+                    suite,
+                    Summary::Error {
+                        kind: "conformance-suite".to_owned(),
+                    },
+                    vec![finding],
+                    false,
+                    String::new(),
+                )
+            }
+            .with_input_error(message);
+        }
+    };
+    let summary = conformance_summary(&suite, &report);
+    // Exit 0 only when nothing errored (mirrors `SuiteReport::is_clean`).
+    let status = if report.is_clean() {
+        ExitStatus::Success
+    } else {
+        ExitStatus::Findings
+    };
+    let human = design_table(&summary);
+    let mut result = CommandResult::findings(
+        "conformance",
+        suite,
+        Summary::Conformance(summary),
+        errored_diagnostics(&report),
+        false,
+        human,
+    );
+    result.status = status;
+    result
+}
+
+impl CommandResult {
+    /// Re-labels a `findings` result as an [`ExitStatus::Input`] failure while
+    /// keeping its typed diagnostic.
+    fn with_input_error(mut self, message: String) -> Self {
+        self.status = ExitStatus::Input;
+        self.error = Some(message);
+        self
+    }
+}
+
+/// Builds the JSON body of a `conformance` run.
+///
+/// Handlers and output shape are exercised by `crates/xbrl-cli/tests/commands.rs`.
+pub(crate) fn conformance_summary(suite: &str, report: &SuiteReport) -> ConformanceSummary {
+    ConformanceSummary {
+        suite: suite.to_owned(),
+        counts: ConformanceCounts {
+            passed: report.passed(),
+            failed: report.failed(),
+            unsupported: report.unsupported(),
+            errored: report.errored(),
+            total: report.total(),
+            is_clean: report.is_clean(),
+        },
+        cases: report
+            .cases
+            .iter()
+            .map(|case| ConformanceCase {
+                id: case.id.clone(),
+                testcase_uri: case.testcase_uri.clone(),
+                testcase: case.testcase.clone(),
+                name: case.name.clone(),
+                instance: case.instance.clone(),
+                status: case.status.as_str().to_owned(),
+                expected: case.expected.clone(),
+                actual: case.actual.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// The `Errored` cases as error-severity diagnostics on stderr in text mode.
+///
+/// One diagnostic per errored case so a human sees why a run is not clean
+/// without parsing the table. The rule id is the runner's own
+/// `xbrl-conformance:errored`; the message carries the underlying ids the
+/// runner recorded (`xbrl-xml:malformed`,
+/// `xbrl-conformance:empty-expectation`, ...) and the case id.
+fn errored_diagnostics(report: &SuiteReport) -> Vec<Diagnostic> {
+    report
+        .cases
+        .iter()
+        .filter(|case| case.status == xbrl_conformance::Status::Errored)
+        .map(|case| {
+            let rules = if case.actual.is_empty() {
+                "no rule id recorded".to_owned()
+            } else {
+                case.actual.join(", ")
+            };
+            let message = format!("case `{}` ({}) errored ({rules})", case.name, case.id);
+            Diagnostic::new(
+                xbrl_core::diagnostic::RuleId::new("xbrl-conformance:errored")
+                    .expect("static rule id"),
+                Severity::Error,
+                message,
+                None,
+            )
+        })
+        .collect()
+}
+
+/// Fixed-width per-case table printed by text mode (after the counts line).
+///
+/// Columns are `status`, `case id`, `expected`, `actual`. Widths are bounded so
+/// a hostile suite with a very long name cannot push the table off the screen.
+fn design_table(summary: &ConformanceSummary) -> String {
+    const MAX_ID: usize = 60;
+    const MAX_IDS: usize = 48;
+    let rows: Vec<[String; 4]> = summary
+        .cases
+        .iter()
+        .map(|case| {
+            [
+                case.status.clone(),
+                clip(&case.id, MAX_ID),
+                clip(&joined(&case.expected), MAX_IDS),
+                clip(&joined(&case.actual), MAX_IDS),
+            ]
+        })
+        .collect();
+    let headers = ["status", "case", "expected", "actual"];
+    let mut widths = headers.map(str::len);
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    let counts = summary.counts;
+    let _ = writeln!(
+        out,
+        "suite {}: {} case(s) — passed {}, failed {}, unsupported {}, errored {}, is_clean {}",
+        clip(&summary.suite, 80),
+        counts.total,
+        counts.passed,
+        counts.failed,
+        counts.unsupported,
+        counts.errored,
+        counts.is_clean
+    );
+    for (index, header) in headers.iter().enumerate() {
+        let _ = write!(out, "{header:<width$}", width = widths[index]);
+        if index + 1 < headers.len() {
+            let _ = write!(out, "  ");
+        }
+    }
+    out.push('\n');
+    for (index, width) in widths.iter().enumerate() {
+        let _ = write!(out, "{:-<width$}", "", width = width);
+        if index + 1 < widths.len() {
+            let _ = write!(out, "  ");
+        }
+    }
+    out.push('\n');
+    for row in &rows {
+        for (index, cell) in row.iter().enumerate() {
+            let _ = write!(out, "{cell:<width$}", width = widths[index]);
+            if index + 1 < row.len() {
+                let _ = write!(out, "  ");
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Joins sorted ids with `,`; empty when there are none.
+fn joined(ids: &[String]) -> String {
+    ids.join(",")
+}
+
+/// Truncates `text` to `max` characters (not bytes), marking the cut with `…`.
+fn clip(text: &str, max: usize) -> String {
+    let mut clipped: String = text.chars().take(max).collect();
+    if clipped.len() < text.len() {
+        clipped.push('…');
+    }
+    clipped
 }
 
 #[cfg(test)]

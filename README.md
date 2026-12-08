@@ -176,6 +176,42 @@ Depth,Label,Concept,c2 2025-01-01 to 2025-12-31
 1,Assets,{http://example.com/taxonomy}Assets,[missing]
 ```
 
+### conformance
+
+`xbrl conformance --suite <DIR>` runs a local, already-unpacked conformance-suite
+style testcase directory (`testcases.xml` listing testcase documents) through
+`xbrl-conformance` and prints one row per variation. Nothing is downloaded; the
+only suite in this repository is the authored smoke suite, which is **not** a
+conformance test of any specification.
+
+```sh
+cargo run -q -p xbrl-cli -- conformance --suite fixtures/conformance-smoke
+```
+
+stdout, exit 1 (`errored` is nonzero because two inputs are deliberately broken):
+
+```text
+suite fixtures/conformance-smoke: 6 case(s) — passed 2, failed 1, unsupported 1, errored 2, is_clean false
+status       case                                             expected                                      actual                                 
+-----------  -----------------------------------------------  --------------------------------------------  ---------------------------------------
+passed       pass.xml#smoke-pass#0                                                                                                                 
+passed       fail.xml#smoke-resolved-reference#0              xbrl:idUnresolved                             xbrl-validate:unresolved-reference     
+failed       expected-failure.xml#smoke-failed-outcome#0      xbrl:idUnresolved                                                                    
+unsupported  unsupported.xml#smoke-unsupported#0              xbrldie:PrimaryItemDimensionallyInvalidError  xbrl-conformance:unsupported-error-code
+errored      empty-expectation.xml#smoke-empty-expectation#0                                                xbrl-conformance:empty-expectation     
+errored      errored.xml#smoke-errored#0                                                                    xbrl-xml:malformed                     
+```
+
+(each errored case also gets one `error [xbrl-conformance:errored]` line on
+stderr; the suite itself is the authored fixture, not an official corpus.)
+
+Exit code is **0 only when no case errored**; `failed` and `unsupported` are
+decided outcomes — reported, never folded into `passed` — but do not by
+themselves change the exit code. Under `--json` the payload is
+`summary.counts` (`passed`, `failed`, `unsupported`, `errored`, `total`,
+`is_clean`) plus `summary.cases[]`; see `docs/agent-tool-contract.md` for a
+captured run.
+
 ### --json
 
 `--json` emits the versioned result envelope published in

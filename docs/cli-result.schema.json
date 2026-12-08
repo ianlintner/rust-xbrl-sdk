@@ -24,7 +24,7 @@
     },
     "command": {
       "type": "string",
-      "enum": ["parse", "validate", "render", "unknown"],
+      "enum": ["parse", "validate", "render", "conformance", "unknown"],
       "description": "Subcommand that produced the result; `unknown` is used when the command line failed before a known subcommand was identified."
     },
     "status": {
@@ -45,6 +45,7 @@
         { "$ref": "#/$defs/parseSummary" },
         { "$ref": "#/$defs/validateSummary" },
         { "$ref": "#/$defs/renderSummary" },
+        { "$ref": "#/$defs/conformanceSummary" },
         { "$ref": "#/$defs/errorSummary" }
       ]
     },
@@ -131,7 +132,95 @@
       "additionalProperties": false,
       "required": ["kind"],
       "properties": {
-        "kind": { "type": "string", "enum": ["usage", "input", "parse"] }
+        "kind": {
+          "type": "string",
+          "enum": ["usage", "input", "parse", "conformance-suite"]
+        }
+      }
+    },
+    "conformanceSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["suite", "counts", "cases"],
+      "properties": {
+        "suite": {
+          "type": "string",
+          "description": "Suite directory exactly as supplied with --suite; not canonicalized."
+        },
+        "counts": { "$ref": "#/$defs/conformanceCounts" },
+        "cases": {
+          "type": "array",
+          "description": "Every variation executed, in deterministic order (index entry order, then instance order). Not a claim of conformance to any specification.",
+          "items": { "$ref": "#/$defs/conformanceCase" }
+        }
+      }
+    },
+    "conformanceCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "unsupported", "errored", "total", "is_clean"],
+      "description": "passed + failed + unsupported + errored == total. Unsupported and errored cases are never counted as passed.",
+      "properties": {
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "unsupported": { "type": "integer", "minimum": 0 },
+        "errored": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "is_clean": {
+          "type": "boolean",
+          "description": "True only when errored is 0. Failed and unsupported outcomes are decided outcomes and do not make a run unclean. For the conformance command, exit_code 0 requires is_clean true."
+        }
+      }
+    },
+    "conformanceCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "testcase_uri",
+        "testcase",
+        "name",
+        "instance",
+        "status",
+        "expected",
+        "actual"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable case id: \"<index entry>#<testcase name>#<ordinal>\"."
+        },
+        "testcase_uri": {
+          "type": "string",
+          "description": "Index entry that referenced the testcase, as written in the index."
+        },
+        "testcase": {
+          "type": ["string", "null"],
+          "description": "Testcase document path, suite-relative; null when the entry did not resolve inside the suite."
+        },
+        "name": {
+          "type": "string",
+          "description": "Testcase name attribute; empty when the document could not be parsed."
+        },
+        "instance": {
+          "type": ["string", "null"],
+          "description": "Instance reference of this variation; null when the testcase did not yield one."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["passed", "failed", "unsupported", "errored"],
+          "description": "passed: outcome matched <result>. failed: decided differently from <result>. unsupported: could not be decided, never passed. errored: the suite input is unusable."
+        },
+        "expected": {
+          "type": "array",
+          "description": "Expected XBRL error codes declared by <result>, sorted and deduplicated; empty for <result/>.",
+          "items": { "type": "string" }
+        },
+        "actual": {
+          "type": "array",
+          "description": "Rule ids reported by the runner or validator, sorted and deduplicated.",
+          "items": { "type": "string" }
+        }
       }
     },
     "output": {

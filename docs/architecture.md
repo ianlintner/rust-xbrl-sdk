@@ -17,7 +17,7 @@ slices. `xbrl-inline` remains a scaffold. This is **not** XBRL conformance;
 | `xbrl-inline` | `xbrl-core`, `xbrl-xml` | post-MVP |
 | `xbrl-validate` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy` | 5 |
 | `xbrl-render` | `xbrl-core`, `xbrl-taxonomy` | 6 |
-| `xbrl-cli` | `xbrl-core`, `xbrl-validate`, `xbrl-render` | 7 |
+| `xbrl-cli` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy`, `xbrl-validate`, `xbrl-render`, `xbrl-conformance` | 7, XB-NEXT 2 |
 | `xbrl-conformance` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy`, `xbrl-validate` | XB-NEXT |
 
 Rules that make the boundaries load-bearing:
@@ -84,8 +84,10 @@ Decision:
 
 * One library crate, `crates/xbrl-conformance`, depending on
   `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy` and `xbrl-validate`. The edge is
-  one-directional — nothing depends on `xbrl-conformance`, and `xbrl-cli` does
-  not gain the edge until ticket 2 wires the `xbrl conformance` command.
+  one-directional — nothing depends on `xbrl-conformance` except the terminal
+  `xbrl-cli`, which wires it as `xbrl conformance --suite DIR` (XB-NEXT ticket
+  2). `xbrl-conformance` never depends on `xbrl-cli`, and no other crate gains
+  an edge.
 * The crate parses suite documents with the bounded `xbrl-xml` reader
   (`xbrl_xml::reader::XmlReader`) rather than a second XML stack, so entities,
   DOCTYPE, encoding, depth, token and size limits and typed diagnostics are the

@@ -472,6 +472,7 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "xbrl-conformance",
  "xbrl-core",
  "xbrl-render",
  "xbrl-taxonomy",

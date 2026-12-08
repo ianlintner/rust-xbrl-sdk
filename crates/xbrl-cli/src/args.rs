@@ -14,6 +14,8 @@ pub enum Topic {
     Validate,
     /// `xbrl render --help`.
     Render,
+    /// `xbrl conformance --help`.
+    Conformance,
 }
 
 impl Topic {
@@ -24,6 +26,7 @@ impl Topic {
             Self::Parse => "parse",
             Self::Validate => "validate",
             Self::Render => "render",
+            Self::Conformance => "conformance",
         }
     }
 }
@@ -94,6 +97,15 @@ pub struct RenderArgs {
     pub json: bool,
 }
 
+/// Arguments of `xbrl conformance`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConformanceArgs {
+    /// Local, already-unpacked suite directory; no network access.
+    pub suite: String,
+    /// Emit the versioned JSON envelope instead of the per-case table.
+    pub json: bool,
+}
+
 /// A parsed, validated command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -107,9 +119,11 @@ pub enum Command {
     Validate(ValidateArgs),
     /// Build presentation reports and render them.
     Render(RenderArgs),
+    /// Run a local conformance-suite style testcase directory.
+    Conformance(ConformanceArgs),
 }
 
-const COMMANDS: [&str; 3] = ["parse", "validate", "render"];
+const COMMANDS: [&str; 4] = ["parse", "validate", "render", "conformance"];
 
 /// Parses arguments following the program name into a [`Command`].
 ///
@@ -129,6 +143,7 @@ where
     let mut dts: Option<String> = None;
     let mut entry: Option<String> = None;
     let mut format: Option<String> = None;
+    let mut suite: Option<String> = None;
 
     let mut iter = args.into_iter();
     while let Some(argument) = iter.next() {
@@ -137,7 +152,7 @@ where
             "--json" => json = true,
             "-h" | "--help" => help = true,
             "-V" | "--version" => version = true,
-            "--dts" | "--entry" | "--format" => {
+            "--dts" | "--entry" | "--format" | "--suite" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("`{arg}` requires a value"))?;
@@ -145,6 +160,7 @@ where
                 match arg {
                     "--dts" => dts = Some(value),
                     "--entry" => entry = Some(value),
+                    "--suite" => suite = Some(value),
                     // `--format` matched by the outer pattern.
                     _ => format = Some(value),
                 }
@@ -177,6 +193,7 @@ where
         let topic = match name.as_str() {
             "parse" => Topic::Parse,
             "validate" => Topic::Validate,
+            "conformance" => Topic::Conformance,
             // Checked against COMMANDS above.
             _ => Topic::Render,
         };
@@ -184,6 +201,24 @@ where
     }
     if version {
         return Ok(Command::Version);
+    }
+
+    if name == "conformance" {
+        // A suite run resolves every DTS from the suite directory: the flags
+        // would be silently ignored, so refuse them instead.
+        if dts.is_some() {
+            return Err("`--dts` is not valid for `conformance`".to_owned());
+        }
+        if entry.is_some() {
+            return Err("`--entry` is not valid for `conformance`".to_owned());
+        }
+        if format.is_some() {
+            return Err("`--format` is not valid for `conformance`".to_owned());
+        }
+        return conformance_args(suite, positional, json);
+    }
+    if suite.is_some() {
+        return Err(format!("`--suite` is not valid for `{name}`"));
     }
 
     if let Some(value) = format.as_deref() {
@@ -247,6 +282,33 @@ where
     }
 }
 
+/// Validates `xbrl conformance` arguments: `--suite <DIR>` exactly once, no
+/// instance path, no DTS/render flags.
+fn conformance_args(
+    mut suite: Option<String>,
+    positional: Vec<String>,
+    json: bool,
+) -> Result<Command, String> {
+    if let Some(value) = positional.first() {
+        if suite.is_none() {
+            // `xbrl conformance <DIR>` would otherwise silently pick a
+            // different directory than a positional INSTANCE under another
+            // command; make the required flag explicit.
+            return Err(format!(
+                "`conformance` requires --suite <DIR>; got positional `{value}` (did you mean `--suite {value}`?)"
+            ));
+        }
+        return Err(format!("unexpected argument `{value}`"));
+    }
+    let Some(dir) = suite.take() else {
+        return Err("`conformance` requires --suite <DIR>".to_owned());
+    };
+    if dir.is_empty() {
+        return Err("`--suite` requires a non-empty directory".to_owned());
+    }
+    Ok(Command::Conformance(ConformanceArgs { suite: dir, json }))
+}
+
 /// Global help page, also exported as [`crate::USAGE`].
 pub const GLOBAL_HELP: &str = "\
 xbrl — Rust XBRL SDK command-line front end
@@ -254,9 +316,10 @@ xbrl — Rust XBRL SDK command-line front end
 Usage: xbrl <COMMAND>
 
 Commands:
-  parse      Parse an XBRL instance into the typed model
-  validate   Run validation rules over an instance (fails closed without a DTS)
-  render     Render report tables to text/HTML/CSV (requires a local DTS)
+  parse        Parse an XBRL instance into the typed model
+  validate     Run validation rules over an instance (fails closed without a DTS)
+  render       Render report tables to text/HTML/CSV (requires a local DTS)
+  conformance  Run a local conformance-suite style testcase directory
 
 Global options:
   -h, --help       Print this help (or `xbrl <COMMAND> --help`)
@@ -290,9 +353,26 @@ pub fn help(topic: Option<Topic>) -> String {
              \x20 --format FMT    text (default), html or csv\n\
              \x20 --json          Wrap the rendered output in the JSON result envelope\n",
         ),
+        Topic::Conformance => (
+            "xbrl conformance [--json] --suite <DIR>",
+            "  --suite <DIR>   Local, already-unpacked suite directory holding\n\
+             \x20                 testcases.xml (required; no network access)\n\
+             \x20 --json          Emit the JSON result envelope instead of a case table\n",
+        ),
     };
     let _ = topic.as_str();
-    format!("{usage}\n\nOptions:\n{options}\nGlobal: -h/--help, -V/--version, --json\n")
+    let trailer = match topic {
+        Topic::Conformance => {
+            "Each variation is reported passed, failed, unsupported or errored. \
+             Unsupported and\nfailed cases are never counted as passed, and this \
+             output is not a claim of\nconformance to any specification.\n\n\
+             Exit status: 0 only when no case is errored; 1 when at least one \
+             case errored\n(the suite or one of its inputs is unusable); \
+             2 usage error; 4 the suite\ndirectory or its index cannot be read.\n"
+        }
+        _ => "",
+    };
+    format!("{usage}\n\nOptions:\n{options}\nGlobal: -h/--help, -V/--version, --json\n{trailer}")
 }
 
 #[cfg(test)]
