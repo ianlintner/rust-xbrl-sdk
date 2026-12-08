@@ -61,7 +61,9 @@ Rules that make the boundaries load-bearing:
    `[cycle]` / `[already shown]` markers) under rule 3; it does not duplicate a
    second DTS graph walk. Definition linkbases are the exception by design:
    `xbrl-taxonomy::dimensions` interprets the XBRL Dimensions 1.0 arcroles into
-   a typed `DimensionModel` (`Dts::dimensions()`), while the definition arcs
+   a typed `DimensionModel` (`Dts::dimensions()`; the discovery pass lives in
+   the private `dimensions_build` module and reports malformed dimensional
+   constructs as typed rule ids), while the definition arcs
    stay in `Dts::relationships()` with `LinkbaseKind::Definition` for
    provenance. No other crate reads `LinkbaseKind::Definition`, so the edge
    stays one-directional and instance-side dimension handling is a later
