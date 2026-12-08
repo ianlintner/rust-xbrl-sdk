@@ -45,6 +45,9 @@ pub(crate) struct CommandResult {
     pub diagnostics_truncated: bool,
     /// Human-readable reason for [`ExitStatus::Input`].
     pub error: Option<String>,
+    /// Whether [`Self::error`] already carries a rendered diagnostic
+    /// (`<severity> [<rule>] <message>`) rather than a bare message.
+    pub error_is_rendered: bool,
     /// Rendered payload for `render`.
     pub output: Option<OutputView>,
     /// Human-readable summary (empty when the command failed).
@@ -67,6 +70,7 @@ impl CommandResult {
             diagnostics: Vec::new(),
             diagnostics_truncated: false,
             error: None,
+            error_is_rendered: false,
             output,
             human_stdout,
         }
@@ -96,6 +100,7 @@ impl CommandResult {
             diagnostics,
             diagnostics_truncated: truncated,
             error: None,
+            error_is_rendered: false,
             output: None,
             human_stdout,
         }
@@ -112,6 +117,7 @@ impl CommandResult {
             diagnostics: Vec::new(),
             diagnostics_truncated: false,
             error: Some(error),
+            error_is_rendered: false,
             output: None,
             human_stdout: String::new(),
         }
@@ -318,23 +324,22 @@ pub(crate) fn conformance(args: ConformanceArgs) -> CommandResult {
         // The root, its index or a suite-wide budget is unusable: nothing was
         // executed, so this is an input failure, never a clean run.
         Err(finding) => {
-            // `Diagnostic`'s Display is `<severity> [<rule>] <message>`, which
-            // already names the rule; the caller prefixes only `error:`.
             let message = finding.to_string();
-            return CommandResult {
-                human_stdout: String::new(),
-                ..CommandResult::findings(
-                    "conformance",
-                    suite,
-                    Summary::Error {
-                        kind: "conformance-suite".to_owned(),
-                    },
-                    vec![finding],
-                    false,
-                    String::new(),
-                )
-            }
+            // `Diagnostic`'s Display is `<severity> [<rule>] <message>`, so the
+            // text renderer must not prefix `error:` a second time.
+            let mut result = CommandResult::findings(
+                "conformance",
+                suite,
+                Summary::Error {
+                    kind: "conformance-suite".to_owned(),
+                },
+                vec![finding],
+                false,
+                String::new(),
+            )
             .with_input_error(message);
+            result.error_is_rendered = true;
+            return result;
         }
     };
     let summary = conformance_summary(&suite, &report);
@@ -416,7 +421,10 @@ fn errored_diagnostics(report: &SuiteReport) -> Vec<Diagnostic> {
             } else {
                 case.actual.join(", ")
             };
-            let message = format!("case `{}` ({}) errored ({rules})", case.name, case.id);
+            let message = sanitize(&format!(
+                "case `{}` ({}) errored ({rules})",
+                case.name, case.id
+            ));
             Diagnostic::new(
                 xbrl_core::diagnostic::RuleId::new("xbrl-conformance:errored")
                     .expect("static rule id"),
@@ -432,6 +440,8 @@ fn errored_diagnostics(report: &SuiteReport) -> Vec<Diagnostic> {
 ///
 /// Columns are `status`, `case id`, `expected`, `actual`. Widths are bounded so
 /// a hostile suite with a very long name cannot push the table off the screen.
+/// Every cell is also sanitized (see [`sanitize`]) so control characters in a
+/// suite's names cannot emit terminal escapes or forge extra table rows.
 fn design_table(summary: &ConformanceSummary) -> String {
     const MAX_ID: usize = 60;
     const MAX_IDS: usize = 48;
@@ -440,10 +450,10 @@ fn design_table(summary: &ConformanceSummary) -> String {
         .iter()
         .map(|case| {
             [
-                case.status.clone(),
-                clip(&case.id, MAX_ID),
-                clip(&joined(&case.expected), MAX_IDS),
-                clip(&joined(&case.actual), MAX_IDS),
+                sanitize(&case.status),
+                sanitize_and_clip(&case.id, MAX_ID),
+                sanitize_and_clip(&joined(&case.expected), MAX_IDS),
+                sanitize_and_clip(&joined(&case.actual), MAX_IDS),
             ]
         })
         .collect();
@@ -459,7 +469,7 @@ fn design_table(summary: &ConformanceSummary) -> String {
     let _ = writeln!(
         out,
         "suite {}: {} case(s) — passed {}, failed {}, unsupported {}, errored {}, is_clean {}",
-        clip(&summary.suite, 80),
+        sanitize_and_clip(&summary.suite, 80),
         counts.total,
         counts.passed,
         counts.failed,
@@ -498,6 +508,25 @@ fn joined(ids: &[String]) -> String {
     ids.join(",")
 }
 
+/// Replaces every control character except `\t` with `?` so text-mode output
+/// stays one record per line and cannot carry terminal escape sequences.
+fn sanitize(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_control() && ch != '\t' {
+                '?'
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+/// [`sanitize`], then truncate to `max` characters with [`clip`].
+fn sanitize_and_clip(text: &str, max: usize) -> String {
+    clip(&sanitize(text), max)
+}
+
 /// Truncates `text` to `max` characters (not bytes), marking the cut with `…`.
 fn clip(text: &str, max: usize) -> String {
     let mut clipped: String = text.chars().take(max).collect();
@@ -531,5 +560,36 @@ mod tests {
         );
         assert_eq!(result.status, ExitStatus::Success);
         assert_eq!(result.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn control_characters_are_replaced_in_the_text_table() {
+        let summary = ConformanceSummary {
+            suite: "suite\u{1b}]0;title\u{7}\nforged".to_owned(),
+            counts: ConformanceCounts {
+                passed: 0,
+                failed: 0,
+                unsupported: 0,
+                errored: 0,
+                total: 1,
+                is_clean: true,
+            },
+            cases: vec![ConformanceCase {
+                id: "a.xml#\u{1b}[2Jevil\nrow".to_owned(),
+                testcase_uri: "a.xml".to_owned(),
+                testcase: Some("a.xml".to_owned()),
+                name: "evil\u{1b}[31m".to_owned(),
+                instance: Some("i.xml".to_owned()),
+                status: "passed".to_owned(),
+                expected: vec![],
+                actual: vec![],
+            }],
+        };
+        let table = design_table(&summary);
+        assert!(!table.contains('\u{1b}'), "{table:?}");
+        assert!(!table.contains("\nforged"), "{table:?}");
+        // One counts line, a header, a rule and exactly one case row.
+        assert_eq!(table.lines().count(), 4, "{table:?}");
+        assert!(table.contains("a.xml#?[2Jevil?row"), "{table:?}");
     }
 }

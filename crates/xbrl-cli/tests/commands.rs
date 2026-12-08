@@ -118,6 +118,20 @@ fn parse_rejects_a_wrong_root_with_its_stable_rule_id() {
 }
 
 #[test]
+fn unreadable_conformance_suite_renders_its_diagnostic_once() {
+    let missing = fixture("no-such-suite");
+    let outcome = run(["conformance", "--suite", missing.as_str()]);
+    assert_eq!(outcome.status(), ExitStatus::Input);
+    assert_eq!(outcome.stdout(), "");
+    let stderr = outcome.stderr();
+    // The rendered `<severity> [<rule>] <message>` must not gain a second
+    // `error:` prefix from the text renderer.
+    assert!(stderr.starts_with("error [xbrl-conformance:"), "{stderr}");
+    assert!(!stderr.contains("error: error"), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}
+
+#[test]
 fn unreadable_instance_is_an_input_error_not_a_finding() {
     let missing = fixture("instance/does-not-exist.xml");
     let human = run(["parse", &missing]);
@@ -262,7 +276,7 @@ fn unimplemented_is_gone_but_unknown_commands_still_fail_closed() {
 /// DTS and instances are copied, and `<result/>` is expected to hold.
 ///
 /// Returns the suite directory plus every file written, so the caller can
-/// remove them with [`remove`] once the run is over.
+/// remove them with [`remove`] once the run is over (and drop the directory).
 fn clean_suite(tag: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     let smoke = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/conformance-smoke/dts");
@@ -303,6 +317,28 @@ fn remove(files: &[std::path::PathBuf]) {
     for file in files {
         let _ = std::fs::remove_file(file);
     }
+    if let Some(parent) = files.first().and_then(|file| file.parent()) {
+        if parent.ends_with("dts") {
+            let _ = std::fs::remove_dir(parent);
+        }
+        if let Some(root) = parent.parent() {
+            let _ = std::fs::remove_dir(root);
+        }
+    }
+}
+
+/// The counts line the CLI prints for `suite`, with the same 80-character clip
+/// the table applies, so the expectation does not depend on `TMPDIR` length.
+fn suite_line(suite: &str) -> String {
+    let clipped: String = suite.chars().take(80).collect();
+    let shown = if clipped.len() < suite.len() {
+        format!("{clipped}…")
+    } else {
+        clipped
+    };
+    format!(
+        "suite {shown}: 1 case(s) — passed 1, failed 0, unsupported 0, errored 0, is_clean true"
+    )
 }
 
 #[test]
@@ -319,12 +355,7 @@ fn conformance_exits_zero_only_when_nothing_errored() {
     );
     assert_eq!(outcome.stderr(), "");
     let stdout = outcome.stdout();
-    assert!(
-        stdout.starts_with(&format!(
-            "suite {suite}: 1 case(s) — passed 1, failed 0, unsupported 0, errored 0, is_clean true"
-        )),
-        "{stdout}"
-    );
+    assert!(stdout.starts_with(&suite_line(&suite)), "{stdout}");
     let row = stdout
         .lines()
         .find(|line| line.starts_with("passed"))

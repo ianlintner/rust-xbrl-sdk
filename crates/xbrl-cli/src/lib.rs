@@ -153,10 +153,10 @@ fn finish(result: commands::CommandResult, json_mode: bool) -> Outcome {
         };
     }
     let stderr = if let Some(error) = result.error {
-        // `xbrl-conformance`'s root/index failures carry the rendering of the
-        // typed diagnostic (`<severity> [<rule>] <message>`), which already
-        // starts with `error`; every other message is prefixed here.
-        if error.starts_with("error [") {
+        // `xbrl-conformance`'s root/index failures are already rendered as a
+        // typed diagnostic (`<severity> [<rule>] <message>`); every other
+        // message is a bare sentence and gets the `error:` prefix here.
+        if result.error_is_rendered {
             format!("{error}\n")
         } else {
             format!("error: {error}\n")
