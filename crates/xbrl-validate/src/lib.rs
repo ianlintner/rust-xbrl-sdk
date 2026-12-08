@@ -44,6 +44,7 @@
 //! and `crates/xbrl-validate/tests/validation.rs`.
 
 pub mod decimal;
+mod dimensions;
 pub mod rules;
 
 use std::collections::{HashMap, HashSet};
@@ -67,6 +68,9 @@ pub struct RuleSet {
     pub duplicate_consistency: bool,
     /// Summation relationships must reconcile within reported accuracy.
     pub calculation: bool,
+    /// XBRL Dimensions 1.0: stated members, defaults, typed domains and
+    /// primary-item hypercube validity (needs a DTS).
+    pub dimensions: bool,
 }
 
 impl Default for RuleSet {
@@ -76,6 +80,7 @@ impl Default for RuleSet {
             references: true,
             duplicate_consistency: true,
             calculation: true,
+            dimensions: true,
         }
     }
 }
@@ -197,6 +202,9 @@ impl Validator {
         if self.rules.calculation {
             executed.push("calculation");
         }
+        if self.rules.dimensions {
+            executed.push("dimensions");
+        }
         let mut report = ValidationReport::new(executed);
 
         let item_count = instance.schema_refs.len()
@@ -290,6 +298,23 @@ impl Validator {
                         );
                     }
                 }
+            }
+        }
+
+        if self.rules.dimensions {
+            match dts {
+                None => self.push(
+                    &mut report,
+                    diagnostic(
+                        rules::UNSUPPORTED,
+                        Severity::Error,
+                        "dimension checks require a DTS; none supplied",
+                        None,
+                    ),
+                ),
+                Some(dts) => dimensions::check(instance, dts, &mut |finding| {
+                    self.push(&mut report, finding);
+                }),
             }
         }
 
@@ -554,13 +579,23 @@ impl Validator {
         }
     }
 
+    /// Whether every context's extension content is inside the supported
+    /// subset: `xbrldi` members are typed and checked by the Dimensions rule
+    /// family, any other non-empty extension content is not interpreted and
+    /// therefore fails closed.
     fn supported_subset(&self, instance: &Instance) -> bool {
+        fn only_members(nodes: &[xbrl_core::instance::ExtensionNode]) -> bool {
+            nodes.iter().all(|node| {
+                node.name.namespace() == xbrl_core::instance::XBRL_DI
+                    && matches!(node.name.local_name(), "explicitMember" | "typedMember")
+            })
+        }
         instance.contexts.iter().all(|c| {
-            c.scenario.as_ref().is_none_or(|nodes| nodes.is_empty())
+            c.scenario.as_ref().is_none_or(|nodes| only_members(nodes))
                 && c.entity
                     .segment
                     .as_ref()
-                    .is_none_or(|nodes| nodes.is_empty())
+                    .is_none_or(|nodes| only_members(nodes))
         })
     }
 
@@ -619,6 +654,12 @@ struct ContextAspects {
     period: String,
     scenario: Option<String>,
     segment: Option<String>,
+    /// Dimensions stated in `segment` then `scenario`, as
+    /// `"{dimension clark}|member"` in document order. Expanded names, not
+    /// prefixes, so two contexts that state the same member compare equal.
+    /// Part of the aspect key: facts that differ only by dimension are not
+    /// duplicates (XBRL 2.1 §4.6 item aspect equality; Dimensions 1.0 §2).
+    dimensions: Vec<String>,
 }
 
 fn context_aspect_key(context: &Context) -> ContextAspects {
@@ -631,7 +672,33 @@ fn context_aspect_key(context: &Context) -> ContextAspects {
         period: format!("{:?}", context.period),
         scenario: nodes(&context.scenario),
         segment: nodes(&context.entity.segment),
+        dimensions: context
+            .dimensions
+            .iter()
+            .map(dimension_aspect_key)
+            .collect(),
     }
+}
+
+fn dimension_aspect_key(aspect: &xbrl_core::instance::DimensionalAspect) -> String {
+    use xbrl_core::instance::DimensionalMember;
+    let member = match &aspect.member {
+        DimensionalMember::ExplicitMember { member, .. } => member.to_clark(),
+        DimensionalMember::TypedMember(node) => format!(
+            "{}{}",
+            node.name.to_clark(),
+            node.namespaces
+                .declarations()
+                .iter()
+                .map(|(prefix, uri)| format!(" {}={}", prefix.as_deref().unwrap_or(""), uri))
+                .collect::<String>()
+        ),
+    };
+    format!(
+        "{}|{}|{member}",
+        aspect.part.as_str(),
+        aspect.dimension.to_clark()
+    )
 }
 
 /// Normalized value of a fact at its own accuracy. Returns `None` when the

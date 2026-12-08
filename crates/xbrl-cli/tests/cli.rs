@@ -81,7 +81,9 @@ fn parse_of_a_bad_root_exits_one_and_reports_its_rule() {
 fn validate_without_a_dts_exits_one_not_zero() {
     let result = run(&["validate", &fixture("instance/basic.xml")]);
     assert_eq!(result.code, 1);
-    assert!(result.stdout.contains("1 finding(s)"), "{}", result.stdout);
+    // Calculation and Dimensions both require a DTS and each report one
+    // unsupported finding; the report is never clean without a DTS.
+    assert!(result.stdout.contains("2 finding(s)"), "{}", result.stdout);
     assert!(
         result.stderr.contains("xbrl-validate:unsupported"),
         "{}",

@@ -49,6 +49,7 @@ fn context(id: &str) -> Context {
         },
         period: Period::Instant("2024-12-31".into()),
         scenario: None,
+        dimensions: Vec::new(),
         span: span(),
     }
 }
