@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository (xbrl-conformance smoke suite); not copied
+     from any official conformance suite. Index in the XBRL conformance-suite
+     style: http://xbrl.org/2006/conformance -->
+<testcases xmlns="http://xbrl.org/2006/conformance" name="xbrl-conformance-smoke">
+  <testcase uri="pass.xml"/>
+  <testcase uri="fail.xml"/>
+  <testcase uri="expected-failure.xml"/>
+  <testcase uri="unsupported.xml"/>
+  <testcase uri="errored.xml"/>
+</testcases>

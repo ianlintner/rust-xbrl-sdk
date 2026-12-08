@@ -480,6 +480,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "xbrl-conformance"
+version = "0.0.0"
+dependencies = [
+ "xbrl-core",
+ "xbrl-taxonomy",
+ "xbrl-validate",
+ "xbrl-xml",
+]
+
+[[package]]
 name = "xbrl-core"
 version = "0.0.0"
 dependencies = [

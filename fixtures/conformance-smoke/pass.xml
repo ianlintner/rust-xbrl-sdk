@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: the instance conforms to the structural and reference checks the
+     SDK implements, so <result/> (no expected error) must be reported passed. -->
+<testcase xmlns="http://xbrl.org/2006/conformance"
+          name="smoke-pass"
+          description="Valid instance and local DTS; no error expected.">
+  <data>
+    <schema>dts/smoke.xsd</schema>
+    <instance>dts/pass-instance.xml</instance>
+  </data>
+  <result/>
+</testcase>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: fact points at a context id that is never defined. -->
+<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance"
+        xmlns:link="http://www.xbrl.org/2003/linkbase"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        xmlns:smoke="http://example.com/conformance-smoke">
+  <link:schemaRef xlink:type="simple" xlink:href="smoke.xsd"/>
+  <x:context id="c1">
+    <x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier></x:entity>
+    <x:period><x:instant>2025-12-31</x:instant></x:period>
+  </x:context>
+  <smoke:Amount contextRef="c-missing" decimals="0">42</smoke:Amount>
+</x:xbrl>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: the expected code belongs to the XBRL Dimensions family, which
+     the SDK does not implement. It has no xbrl-validate:* equivalent, so the
+     runner must report the variation unsupported — never passed. -->
+<testcase xmlns="http://xbrl.org/2006/conformance"
+          name="smoke-unsupported"
+          description="Dimensions-family code without an SDK equivalent.">
+  <data>
+    <schema>dts/smoke.xsd</schema>
+    <instance>dts/pass-instance.xml</instance>
+  </data>
+  <result>
+    <error>xbrldie:PrimaryItemDimensionallyInvalidError</error>
+  </result>
+</testcase>

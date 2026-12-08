@@ -18,6 +18,7 @@ slices. `xbrl-inline` remains a scaffold. This is **not** XBRL conformance;
 | `xbrl-validate` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy` | 5 |
 | `xbrl-render` | `xbrl-core`, `xbrl-taxonomy` | 6 |
 | `xbrl-cli` | `xbrl-core`, `xbrl-validate`, `xbrl-render` | 7 |
+| `xbrl-conformance` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy`, `xbrl-validate` | XB-NEXT |
 
 Rules that make the boundaries load-bearing:
 
@@ -40,6 +41,13 @@ Rules that make the boundaries load-bearing:
    emits `xbrl-validate:unsupported` when validation is requested without a DTS
    and treats unknown subcommands as usage errors; it never prints an empty
    success for work it did not do.
+
+   `xbrl-conformance` follows the same rule at suite level: an expected XBRL
+   error code with no `xbrl-validate:*` equivalent, a `<table>` result, or an
+   explicit `xbrl-validate:unsupported` finding makes the variation
+   `unsupported`, and a reference that leaves the suite directory, names a
+   remote URI or fails a reader limit is `errored` — neither is ever `passed`.
+   See the ADR note below.
 6. **No remote I/O by default.** Resolvers read local files only; any future
    network path is opt-in, explicitly bounded (size, depth, cycles) and
    documented.
@@ -65,6 +73,41 @@ Rules that make the boundaries load-bearing:
 * Benchmarks use criterion (`cargo bench -p xbrl-core`) over the same fixtures.
   CI only builds them (`--no-run`); there is no performance claim until a
   baseline is recorded with reproducible provenance (PLAN.md milestone 8).
+
+## ADR: `xbrl-conformance` runs suites, it does not decide validity
+
+Context: the SDK needs evidence about which conformance-suite variations it can
+actually execute. XB-NEXT ticket 1 asked for a runner behind the existing
+public `xbrl-validate` API, with no CLI yet.
+
+Decision:
+
+* One library crate, `crates/xbrl-conformance`, depending on
+  `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy` and `xbrl-validate`. The edge is
+  one-directional — nothing depends on `xbrl-conformance`, and `xbrl-cli` does
+  not gain the edge until ticket 2 wires the `xbrl conformance` command.
+* The crate parses suite documents with the bounded `xbrl-xml` reader
+  (`xbrl_xml::reader::XmlReader`) rather than a second XML stack, so entities,
+  DOCTYPE, encoding, depth, token and size limits and typed diagnostics are the
+  same ones every other document goes through.
+* It never re-implements a rule. Every variation goes through
+  `xbrl_validate::Validator::validate` and the outcome is derived only from its
+  findings plus the expected `<result>`.
+* Outcome vocabulary is fixed at four values — `passed`, `failed`,
+  `unsupported`, `errored`. Expected XBRL error codes are mapped to
+  `xbrl-validate:*` rule ids by a small explicit table; an unmapped code is
+  `unsupported`, never `passed`. `SuiteReport::is_clean()` is true only when
+  `errored == 0`, so it cannot hide a failed or unsupported run.
+* Suite input is confined: references are resolved lexically before I/O,
+  `..` escapes and absolute paths are rejected, non-`file` schemes are rejected,
+  the canonical path must stay under the canonical root (symlink-safe), and the
+  index, testcase, instance and schema budgets are explicit and fail closed.
+
+Consequences: suite coverage is reported per variation and may stay at
+`unsupported` for whole families (Dimensions, Inline, Formula, calculations 1.1)
+until the corresponding validator rules exist. The support matrix keeps its
+"0 executed suite cases" statement for every standard: this ticket adds the
+runner and an authored smoke suite, not evidence about standards.
 
 ## Adding a crate
 

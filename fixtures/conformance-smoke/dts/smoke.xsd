@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored: local DTS for the conformance smoke suite (XBRL 2.1 §3, §4.3,
+     XML Schema 1.0 Part 1 §3.2). One element, one simple decimal type. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:smoke="http://example.com/conformance-smoke"
+           xmlns:xbrli="http://www.xbrl.org/2003/instance"
+           targetNamespace="http://example.com/conformance-smoke"
+           elementFormDefault="qualified">
+  <xs:element name="Amount" id="Amount">
+    <xs:complexType>
+      <xs:simpleContent>
+        <xs:extension base="xs:decimal">
+          <xs:attribute ref="xbrli:periodType" use="required"/>
+        </xs:extension>
+      </xs:simpleContent>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>
