@@ -18,9 +18,11 @@ A breaking change to field names or vocabulary requires a new schema id.
 | parse | `xbrl --json parse INSTANCE` | Typed-model counts; parse failures as diagnostics |
 | validate | `xbrl --json validate INSTANCE [--dts DIR --entry REF]` | Rule engine in `xbrl-validate` |
 | render | `xbrl --json render INSTANCE --dts DIR --entry REF [--format text\|html\|csv]` | Presentation tables from the typed model |
+| conformance | `xbrl --json conformance --suite DIR` | Per-variation outcomes for a local, already-unpacked suite directory (`testcases.xml`); counts and one entry per case |
 
 `--json` may appear anywhere. All paths are local; `--dts` is a local directory
-and `--entry` a path inside it. Nothing is downloaded.
+and `--entry` a path inside it, `--suite` a local suite directory. Nothing is
+downloaded, and no official suite is vendored in this repository.
 
 ## Result and exit semantics
 
@@ -31,7 +33,14 @@ Stdout carries exactly one JSON line; stderr is empty in `--json` mode.
 | 0 | `ok` | Completed with no error-severity diagnostic |
 | 1 | `findings` | At least one error-severity diagnostic (parse, DTS or validation) |
 | 2 | `error` (`summary.kind = usage`) | Bad command line; `error` holds the message |
-| 4 | `error` (`summary.kind = input`) | Instance file unreadable |
+| 4 | `error` (`summary.kind = input`) | Instance file unreadable, or the `conformance` suite root/index unreadable (`summary.kind = conformance-suite`) |
+
+`conformance` specifically exits `0` only when `summary.counts.errored == 0`
+(`is_clean` true). `failed` and `unsupported` are decided outcomes: they are
+never folded into `passed`, but they do not by themselves make the exit code
+nonzero. Read `counts` and `cases[*].status` — one of `passed`, `failed`,
+`unsupported`, `errored` — not the exit code alone, and never describe the
+counts as conformance to a specification.
 
 Agents must key on `status`/`exit_code` and `diagnostics[*].rule`, never on
 prose. `validate` without a DTS returns `xbrl-validate:unsupported` (error), so
@@ -62,6 +71,18 @@ or `null`). `diagnostics_truncated` is true when a component dropped findings.
 ```json
 {"schema":"xbrl-sdk/cli-result/v1","command":"parse","status":"findings","exit_code":1,"input":{"path":"fixtures/instance/invalid-root.xml"},"summary":{"kind":"parse"},"diagnostics":[{"rule":"xbrl-instance:invalid-root","severity":"error","message":"expected xbrli:xbrl","span":{"start":39,"end":104}}],"diagnostics_truncated":false,"error":null,"output":null}
 ```
+
+`xbrl --json conformance --suite fixtures/conformance-smoke` (authored smoke
+suite: two inputs are deliberately unusable, so exit 1)
+
+```json
+{"schema":"xbrl-sdk/cli-result/v1","command":"conformance","status":"findings","exit_code":1,"input":{"path":"fixtures/conformance-smoke"},"summary":{"suite":"fixtures/conformance-smoke","counts":{"passed":2,"failed":1,"unsupported":1,"errored":2,"total":6,"is_clean":false},"cases":[{"id":"pass.xml#smoke-pass#0","testcase_uri":"pass.xml","testcase":"pass.xml","name":"smoke-pass","instance":"dts/pass-instance.xml","status":"passed","expected":[],"actual":[]},{"id":"fail.xml#smoke-resolved-reference#0","testcase_uri":"fail.xml","testcase":"fail.xml","name":"smoke-resolved-reference","instance":"dts/unresolved-instance.xml","status":"passed","expected":["xbrl:idUnresolved"],"actual":["xbrl-validate:unresolved-reference"]},{"id":"expected-failure.xml#smoke-failed-outcome#0","testcase_uri":"expected-failure.xml","testcase":"expected-failure.xml","name":"smoke-failed-outcome","instance":"dts/pass-instance.xml","status":"failed","expected":["xbrl:idUnresolved"],"actual":[]},{"id":"unsupported.xml#smoke-unsupported#0","testcase_uri":"unsupported.xml","testcase":"unsupported.xml","name":"smoke-unsupported","instance":"dts/pass-instance.xml","status":"unsupported","expected":["xbrldie:PrimaryItemDimensionallyInvalidError"],"actual":["xbrl-conformance:unsupported-error-code"]},{"id":"empty-expectation.xml#smoke-empty-expectation#0","testcase_uri":"empty-expectation.xml","testcase":"empty-expectation.xml","name":"smoke-empty-expectation","instance":null,"status":"errored","expected":[],"actual":["xbrl-conformance:empty-expectation"]},{"id":"errored.xml#smoke-errored#0","testcase_uri":"errored.xml","testcase":"errored.xml","name":"smoke-errored","instance":null,"status":"errored","expected":[],"actual":["xbrl-xml:malformed"]}]},"diagnostics":[{"rule":"xbrl-conformance:errored","severity":"error","message":"case `smoke-empty-expectation` (empty-expectation.xml#smoke-empty-expectation#0) errored (xbrl-conformance:empty-expectation)","span":null},{"rule":"xbrl-conformance:errored","severity":"error","message":"case `smoke-errored` (errored.xml#smoke-errored#0) errored (xbrl-xml:malformed)","span":null}],"diagnostics_truncated":false,"error":null,"output":null}
+```
+
+The `diagnostics` array carries one `xbrl-conformance:errored` entry per
+errored case (so the envelope is internally consistent when `status` is
+`findings`); the underlying rule ids are in the message and in each case's
+`actual`.
 
 ## Limits and non-goals
 

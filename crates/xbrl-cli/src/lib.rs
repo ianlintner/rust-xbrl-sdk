@@ -9,12 +9,17 @@
 //!   finding instead of claiming a clean report.
 //! - `xbrl render <INSTANCE> --dts DIR --entry REF [--format FMT]` builds
 //!   presentation reports from the typed model and renders text/HTML/CSV.
+//! - `xbrl conformance --suite DIR` runs a local, already-unpacked
+//!   conformance-suite style testcase directory through `xbrl-conformance` and
+//!   reports each variation as passed, failed, unsupported or errored.
 //!
 //! Every subcommand accepts global `--json`, producing the versioned envelope
 //! published in `docs/cli-result.schema.json`. Diagnostics always use the one
 //! [`xbrl_core::diagnostic::Diagnostic`] shape; a failed command never prints
 //! a success-looking result. Exit codes are `0` success, `1` findings,
-//! `2` usage error and `4` input error.
+//! `2` usage error and `4` input error. `conformance` exits `1` when any case
+//! errored (failed and unsupported cases are decided outcomes and do not by
+//! themselves change the exit code).
 //!
 //! [`run`] captures stdout/stderr and an [`ExitStatus`] instead of exiting, so
 //! the binary in `main.rs` stays a thin wrapper and every branch is testable.
@@ -34,7 +39,7 @@ pub use args::GLOBAL_HELP as USAGE;
 pub const PROGRAM: &str = "xbrl";
 
 /// Implemented subcommands, in help order.
-pub const COMMANDS: [&str; 3] = ["parse", "validate", "render"];
+pub const COMMANDS: [&str; 4] = ["parse", "validate", "render", "conformance"];
 
 /// Process exit status of a CLI invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +153,14 @@ fn finish(result: commands::CommandResult, json_mode: bool) -> Outcome {
         };
     }
     let stderr = if let Some(error) = result.error {
-        format!("error: {error}\n")
+        // `xbrl-conformance`'s root/index failures are already rendered as a
+        // typed diagnostic (`<severity> [<rule>] <message>`); every other
+        // message is a bare sentence and gets the `error:` prefix here.
+        if result.error_is_rendered {
+            format!("{error}\n")
+        } else {
+            format!("error: {error}\n")
+        }
     } else {
         result
             .diagnostics
@@ -238,6 +250,7 @@ where
         Ok(Command::Parse(command)) => finish(commands::parse(command), json_mode),
         Ok(Command::Validate(command)) => finish(commands::validate(command), json_mode),
         Ok(Command::Render(command)) => finish(commands::render(command), json_mode),
+        Ok(Command::Conformance(command)) => finish(commands::conformance(command), json_mode),
         Err(message) => usage(&message, json_mode, command_hint(&raw)),
     }
 }

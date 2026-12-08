@@ -90,6 +90,59 @@ pub struct ParseSummary {
     pub facts: usize,
 }
 
+/// Per-outcome counts of a `conformance` run.
+///
+/// `passed + failed + unsupported + errored == total`. `unsupported` and
+/// `errored` are never folded into `passed`; see `xbrl_conformance::Status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ConformanceCounts {
+    /// Variations whose outcome matched the suite's `<result>`.
+    pub passed: usize,
+    /// Variations the validator decided differently from `<result>`.
+    pub failed: usize,
+    /// Variations the runner or validator could not decide.
+    pub unsupported: usize,
+    /// Variations whose suite input was unusable.
+    pub errored: usize,
+    /// Total variations executed.
+    pub total: usize,
+    /// True only when [`ConformanceCounts::errored`] is zero; failed and
+    /// unsupported outcomes do not make a run unclean.
+    pub is_clean: bool,
+}
+
+/// One variation in the `conformance` summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConformanceCase {
+    /// Stable case id: `"<index entry>#<testcase name>#<ordinal>"`.
+    pub id: String,
+    /// Index entry that referenced the testcase.
+    pub testcase_uri: String,
+    /// Testcase document path, suite-relative; `null` when it did not resolve.
+    pub testcase: Option<String>,
+    /// Testcase `name` attribute; empty when the document did not parse.
+    pub name: String,
+    /// Instance reference of this variation; `null` when unknown.
+    pub instance: Option<String>,
+    /// One of `passed`, `failed`, `unsupported`, `errored`.
+    pub status: String,
+    /// Expected XBRL error codes, sorted and deduplicated.
+    pub expected: Vec<String>,
+    /// Rule ids reported by the runner/validator, sorted and deduplicated.
+    pub actual: Vec<String>,
+}
+
+/// Counts and per-case outcomes produced by `conformance`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConformanceSummary {
+    /// Suite directory exactly as supplied by the caller; not canonicalized.
+    pub suite: String,
+    /// Outcome counts.
+    pub counts: ConformanceCounts,
+    /// Every variation in deterministic order (index entry, then instance).
+    pub cases: Vec<ConformanceCase>,
+}
+
 /// Counts and executed rule families produced by `validate`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ValidateSummary {
@@ -127,9 +180,11 @@ pub enum Summary {
         /// DTS entry used to build the presentation networks.
         dts_entry: String,
     },
+    /// `conformance` suite path, counts and per-case outcomes.
+    Conformance(ConformanceSummary),
     /// No command-specific body was computed (the command failed early).
     Error {
-        /// Failure class: `usage` or `input`.
+        /// Failure class: `usage`, `input` or `conformance-suite`.
         kind: String,
     },
 }

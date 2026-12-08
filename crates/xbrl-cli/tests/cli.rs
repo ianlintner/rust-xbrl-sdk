@@ -48,7 +48,7 @@ fn help_exits_zero_and_lists_the_implemented_commands() {
     let result = run(&["--help"]);
     assert_eq!(result.code, 0);
     assert!(result.stdout.contains("Usage: xbrl <COMMAND>"));
-    for command in ["parse", "validate", "render"] {
+    for command in ["parse", "validate", "render", "conformance"] {
         assert!(
             result.stdout.contains(command),
             "help must mention {command}"
@@ -124,4 +124,78 @@ fn json_output_is_a_single_line_envelope() {
     );
     assert!(result.stdout.ends_with("}\n"));
     assert_eq!(result.stdout.lines().count(), 1);
+}
+
+#[test]
+fn conformance_over_the_smoke_suite_exits_one_because_two_cases_errored() {
+    let result = run(&["conformance", "--suite", &fixture("conformance-smoke")]);
+    // The authored smoke suite deliberately contains two unusable inputs, so a
+    // clean exit is impossible for it: exit 1 proves errored drives the code.
+    assert_eq!(result.code, 1, "stderr: {}", result.stderr);
+    assert!(
+        result
+            .stdout
+            .contains("passed 2, failed 1, unsupported 1, errored 2"),
+        "{}",
+        result.stdout
+    );
+    assert_eq!(
+        result.stdout.lines().count(),
+        9,
+        "counts + column header + 6 cases + rule"
+    );
+    assert!(result.stderr.contains("xbrl-conformance:errored"));
+    assert!(result.stderr.contains("xbrl-xml:malformed"));
+}
+
+#[test]
+fn conformance_json_is_a_single_line_envelope_with_the_smoke_counts() {
+    let result = run(&[
+        "--json",
+        "conformance",
+        "--suite",
+        &fixture("conformance-smoke"),
+    ]);
+    assert_eq!(result.code, 1);
+    assert_eq!(result.stderr, "");
+    assert_eq!(result.stdout.lines().count(), 1);
+    let value: serde_json::Value = serde_json::from_str(&result.stdout).expect("JSON envelope");
+    assert_eq!(value["command"], "conformance");
+    assert_eq!(value["exit_code"], 1);
+    assert_eq!(value["summary"]["counts"]["total"], 6);
+    assert_eq!(value["summary"]["counts"]["passed"], 2);
+    assert_eq!(value["summary"]["counts"]["failed"], 1);
+    assert_eq!(value["summary"]["counts"]["unsupported"], 1);
+    assert_eq!(value["summary"]["counts"]["errored"], 2);
+}
+
+#[test]
+fn conformance_of_a_missing_suite_is_an_input_error_not_a_clean_run() {
+    let missing = fixture("conformance-smoke").replace("conformance-smoke", "no-such-suite");
+    let result = run(&["conformance", "--suite", &missing]);
+    assert_eq!(result.code, 4);
+    assert_eq!(result.stdout, "");
+    assert!(
+        result
+            .stderr
+            .contains("xbrl-conformance:suite-root-not-accessible"),
+        "{}",
+        result.stderr
+    );
+    // Exactly one `error` word: the diagnostic already names its severity.
+    assert!(
+        result.stderr.starts_with("error [xbrl-conformance:"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn conformance_without_a_suite_exits_two() {
+    let result = run(&["--json", "conformance"]);
+    assert_eq!(result.code, 2);
+    let value: serde_json::Value = serde_json::from_str(&result.stdout).expect("JSON envelope");
+    assert_eq!(value["status"], "error");
+    assert_eq!(value["summary"]["kind"], "usage");
+    assert_eq!(value["exit_code"], 2);
 }
