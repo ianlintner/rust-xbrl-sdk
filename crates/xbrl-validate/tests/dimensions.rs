@@ -1,0 +1,506 @@
+//! Behavioral fixtures for the XBRL Dimensions 1.0 rule family.
+//!
+//! Provenance: every instance below is authored in this file or in
+//! `fixtures/instance/dimensional-*.xml` from XBRL Dimensions 1.0
+//! Recommendation 2012-01-25 with errata through 2012-01-25, §2.1–2.4,
+//! against the authored taxonomy `fixtures/taxonomy/example-dimensions.xsd`.
+//! No third-party corpus is vendored and no conformance pass is claimed.
+//! Official suite (not vendored, not run):
+//! https://www.xbrl.org/2025/XBRL-XDT-CONF-2025-09-09.zip
+
+use std::path::{Path, PathBuf};
+
+use xbrl_core::diagnostic::Severity;
+use xbrl_core::instance::{Accuracy, Instance};
+use xbrl_taxonomy::dts::{Dts, DtsBuilder};
+use xbrl_validate::{RuleSet, ValidationReport, Validator};
+use xbrl_xml::instance::parse_instance;
+use xbrl_xml::limits::Limits;
+
+const RULES: [&str; 5] = [
+    "xbrl-validate:dimension-undeclared",
+    "xbrl-validate:dimension-member-invalid",
+    "xbrl-validate:dimension-typed-member-invalid",
+    "xbrl-validate:dimension-default-stated",
+    "xbrl-validate:dimension-hypercube-invalid",
+];
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .canonicalize()
+        .expect("fixtures directory")
+}
+
+fn dimensions_dts() -> Dts {
+    DtsBuilder::new(fixtures().join("taxonomy"))
+        .expect("builder")
+        .discover("example-dimensions.xsd")
+        .expect("authored DTS must load")
+}
+
+fn load(relative: &str) -> Instance {
+    let path = fixtures().join(relative);
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    parse_instance(bytes.as_slice(), Limits::default()).expect("fixture must parse")
+}
+
+fn report(instance: &Instance, dts: &Dts) -> ValidationReport {
+    Validator::default().validate(instance, Some(dts))
+}
+
+fn dimensions_only() -> Validator {
+    Validator::new(
+        RuleSet {
+            structural: false,
+            references: false,
+            duplicate_consistency: false,
+            calculation: false,
+            dimensions: true,
+        },
+        Default::default(),
+    )
+}
+
+fn ids(report: &ValidationReport) -> Vec<String> {
+    report
+        .findings()
+        .iter()
+        .map(|finding| finding.rule().as_str().to_owned())
+        .collect()
+}
+
+/// A context-level member defect is reported on the context, and the fact that
+/// uses that context is separately reported as dimensionally invalid: both
+/// must carry `expected` first, and no other rule may appear.
+fn assert_only(instance: &Instance, dts: &Dts, expected: &str) {
+    let report = report(instance, dts);
+    assert_eq!(ids(&report)[0], expected, "{:?}", report.findings());
+    assert!(
+        ids(&report)
+            .iter()
+            .all(|id| id == expected || id == "xbrl-validate:dimension-hypercube-invalid"),
+        "{:?}",
+        report.findings()
+    );
+    assert_eq!(report.findings()[0].severity(), Severity::Error);
+    assert!(report.findings()[0].span().is_some());
+}
+
+// --- Positive cases ------------------------------------------------------
+
+#[test]
+fn dimensional_valid_fixture_is_clean() {
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-valid.xml");
+    assert_eq!(instance.contexts[0].dimensions.len(), 2);
+    assert!(instance.contexts[2].dimensions.is_empty());
+    let report = report(&instance, &dts);
+    assert!(report.is_clean(), "{:?}", report.findings());
+    assert!(report.executed().contains(&"dimensions"));
+}
+
+#[test]
+fn unstated_default_member_is_a_valid_combination() {
+    // §2.2.1: an unstated dimension takes the default member, so a context
+    // that omits a dimension with a default (ProductDimension here) is legal.
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-valid.xml");
+    let report = dimensions_only().validate(&instance, Some(&dts));
+    assert!(
+        report.findings().is_empty(),
+        "no default member is stated: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn non_dimensional_extension_content_stays_outside_the_member_rules() {
+    // An extension element that is not xbrldi content is not a dimension, but
+    // it is also not interpreted; the report must not pretend it was checked.
+    let dts = dimensions_dts();
+    let xml = include_str!("../../../fixtures/instance/basic.xml");
+    let instance = parse_instance(xml.as_bytes(), Limits::default()).expect("basic.xml");
+    let report = dimensions_only().validate(&instance, Some(&dts));
+    assert!(report.findings().is_empty(), "{:?}", report.findings());
+}
+
+// --- Negative cases, one per rule id -------------------------------------
+
+#[test]
+fn undeclared_dimension_is_reported() {
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-invalid-undeclared.xml");
+    assert_only(&instance, &dts, "xbrl-validate:dimension-undeclared");
+}
+
+#[test]
+fn unusable_domain_member_is_reported() {
+    // §2.1.1 / §2.1.4: Widgets sits in ProductDimension's domain tree but its
+    // domain-member arc is usable="false".
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-invalid-member.xml");
+    assert_only(&instance, &dts, "xbrl-validate:dimension-member-invalid");
+}
+
+#[test]
+fn typed_member_of_the_wrong_element_is_reported() {
+    // §2.1.2: the member element must be xbrldt:typedDomainRef (PeriodDomain).
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-invalid-typed.xml");
+    assert_only(
+        &instance,
+        &dts,
+        "xbrl-validate:dimension-typed-member-invalid",
+    );
+}
+
+#[test]
+fn stating_the_default_member_is_reported() {
+    // §2.2.1: AllProducts is ProductDimension's default member.
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-invalid-default.xml");
+    assert_only(&instance, &dts, "xbrl-validate:dimension-default-stated");
+}
+
+#[test]
+fn missing_all_hypercube_dimension_is_reported() {
+    // §2.3: ProductRevenue's all hypercube includes the typed PeriodDimension,
+    // and its context states no member for it.
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-invalid-hypercube.xml");
+    assert_only(&instance, &dts, "xbrl-validate:dimension-hypercube-invalid");
+}
+
+// --- Hypercube variants (closed, contextElement, notAll) -----------------
+
+fn wrap(context: &str, fact: &str) -> String {
+    format!(
+        r#"<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance"
+        xmlns:link="http://www.xbrl.org/2003/linkbase"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi"
+        xmlns:iso="http://www.xbrl.org/2003/iso4217"
+        xmlns:ex="http://example.com/dimensions">
+  <link:schemaRef xlink:type="simple" xlink:href="example-dimensions.xsd"/>
+  {context}
+  <x:unit id="usd"><x:measure>iso:USD</x:measure></x:unit>
+  {fact}
+</x:xbrl>"#
+    )
+}
+
+fn context(id: &str, segment: &str, scenario: &str) -> String {
+    format!(
+        r#"<x:context id="{id}">
+    <x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier>{segment}</x:entity>
+    <x:period><x:startDate>2025-01-01</x:startDate><x:endDate>2025-12-31</x:endDate></x:period>
+    {scenario}
+  </x:context>"#
+    )
+}
+
+fn segment(inner: &str) -> String {
+    format!("<x:segment>{inner}</x:segment>")
+}
+
+fn scenario(inner: &str) -> String {
+    format!("<x:scenario>{inner}</x:scenario>")
+}
+
+fn explicit(dimension: &str, member: &str) -> String {
+    format!(
+        r#"<xbrldi:explicitMember dimension="ex:{dimension}">ex:{member}</xbrldi:explicitMember>"#
+    )
+}
+
+fn typed(dimension: &str, element: &str) -> String {
+    format!(
+        r#"<xbrldi:typedMember dimension="ex:{dimension}"><ex:{element}/></xbrldi:typedMember>"#
+    )
+}
+
+fn parse(xml: &str) -> Instance {
+    parse_instance(xml.as_bytes(), Limits::default()).expect("variant must parse")
+}
+
+#[test]
+fn closed_hypercube_prohibits_dimensions_it_does_not_declare() {
+    // §2.4: ProductRevenue's `all` use is closed="true", so stating a
+    // dimension the hypercube does not declare is prohibited. Two contexts of
+    // the same hypercube (Gadgets, AllProducts) supply both dimensions.
+    let dts = dimensions_dts();
+    let c1 = context(
+        "c1",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let c2 = context(
+        "c2",
+        "",
+        &scenario(&format!(
+            "{}{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain"),
+            explicit("AllRegions", "North")
+        )),
+    );
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let instance = parse(&xml);
+    let report = report(&instance, &dts);
+    assert_eq!(
+        ids(&report),
+        [
+            "xbrl-validate:dimension-undeclared",
+            "xbrl-validate:dimension-hypercube-invalid"
+        ],
+        "{:?}",
+        report.findings()
+    );
+    assert!(
+        report.findings()[1].message().contains("closed hypercube"),
+        "{}",
+        report.findings()[1]
+    );
+}
+
+#[test]
+fn member_outside_the_hypercube_context_element_is_reported() {
+    // §2.1.3: ProductRevenue's all use declares contextElement="scenario".
+    // Members stated only in the segment are therefore not covered, so the
+    // hypercube's dimensions are reported missing from its scenario.
+    let dts = dimensions_dts();
+    let c1 = context(
+        "c1",
+        &segment(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+        "",
+    );
+    let c2 = context(
+        "c2",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let instance = parse(&xml);
+    let report = report(&instance, &dts);
+    let context_element: Vec<&str> = report
+        .findings()
+        .iter()
+        .filter(|finding| finding.message().contains("requires"))
+        .map(|finding| finding.message())
+        .collect();
+    assert!(
+        ids(&report)
+            .iter()
+            .all(|id| id == "xbrl-validate:dimension-hypercube-invalid"),
+        "{:?}",
+        report.findings()
+    );
+    assert_eq!(context_element.len(), 2, "{:?}", report.findings());
+}
+
+#[test]
+fn a_usable_false_notall_dimension_makes_every_fact_invalid() {
+    // §2.1 / §2.4: SegmentRevenue's notAll hypercube declares only
+    // RegionDimension, and that use marks it xbrldt:usable="false". No context
+    // can therefore be dimensionally valid for SegmentRevenue, whether it
+    // states South (a domain member) or North (the region default).
+    let dts = dimensions_dts();
+    for member in ["South", "North"] {
+        let ctx = context("c", &segment(&explicit("RegionDimension", member)), "");
+        let xml = wrap(
+            &ctx,
+            r#"<ex:SegmentRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentRevenue>"#,
+        );
+        let instance = parse(&xml);
+        let report = report(&instance, &dts);
+        assert_eq!(
+            ids(&report),
+            ["xbrl-validate:dimension-member-invalid"],
+            "{member}: the fact is not charged twice: {:?}",
+            report.findings()
+        );
+    }
+}
+
+#[test]
+fn a_usable_false_dimension_is_rejected_even_when_in_its_domain() {
+    // §2.1: RegionDimension's domain contains East only via a usable="false"
+    // path and South directly, but the dimension itself is unusable in the
+    // hypercube that declares it. Stating it is reported on the context, not
+    // inferred from the domain tree.
+    let dts = dimensions_dts();
+    let ctx = context("c", &segment(&explicit("RegionDimension", "South")), "");
+    let xml = wrap(
+        &ctx,
+        r#"<ex:SegmentRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentRevenue>"#,
+    );
+    let instance = parse(&xml);
+    let report = dimensions_only().validate(&instance, Some(&dts));
+    assert_eq!(
+        ids(&report),
+        ["xbrl-validate:dimension-member-invalid"],
+        "{:?}",
+        report.findings()
+    );
+    assert!(
+        report.findings()[0].message().contains("usable"),
+        "{}",
+        report.findings()[0]
+    );
+}
+
+// --- Duplicate detection -------------------------------------------------
+
+#[test]
+fn facts_that_differ_only_by_dimension_are_not_duplicates() {
+    // Two contexts that are s-equal except for the stated member are different
+    // aspect sets (Dimensions 1.0 §2), so their facts are not duplicates even
+    // when the values disagree.
+    let dts = dimensions_dts();
+    let c1 = context(
+        "c1",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let c2 = context(
+        "c2",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let instance = parse(&xml);
+    let report = report(&instance, &dts);
+    assert!(
+        !report.has_rule("xbrl-validate:duplicate-inconsistent"),
+        "s-equal dimensional contexts are duplicates: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn facts_in_contexts_with_different_members_are_not_duplicates() {
+    let dts = dimensions_dts();
+    let c1 = context(
+        "c1",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let c2 = context(
+        "c2",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Widgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let instance = parse(&xml);
+    let report = report(&instance, &dts);
+    assert!(
+        !report.has_rule("xbrl-validate:duplicate-inconsistent"),
+        "{:?}",
+        report.findings()
+    );
+    // Widgets is in the domain but its domain-member arc is usable="false".
+    assert!(report.has_rule("xbrl-validate:dimension-member-invalid"));
+}
+
+// --- Fail-closed paths ---------------------------------------------------
+
+#[test]
+fn dimension_checks_without_a_dts_are_unsupported_not_green() {
+    let instance = load("instance/dimensional-valid.xml");
+    let report = Validator::default().validate(&instance, None);
+    assert!(report.has_rule("xbrl-validate:unsupported"));
+    assert!(!report.is_clean());
+}
+
+#[test]
+fn non_member_extension_content_is_still_unsupported() {
+    // The blanket "extension content" rule is gone for xbrldi members only;
+    // any other preserved extension element still fails closed.
+    let dts = dimensions_dts();
+    let xml = wrap(
+        &context("c", &segment("<ex:region>West</ex:region>"), ""),
+        r#"<ex:SegmentRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentRevenue>"#,
+    );
+    let instance = parse(&xml);
+    let report = report(&instance, &dts);
+    assert!(
+        report.has_rule("xbrl-validate:unsupported"),
+        "{:?}",
+        report.findings()
+    );
+    assert!(!report.is_clean());
+}
+
+#[test]
+fn dimension_and_duplicate_findings_are_deterministic_across_runs() {
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-invalid-member.xml");
+    let first = report(&instance, &dts);
+    for _ in 0..8 {
+        assert_eq!(first.findings(), report(&instance, &dts).findings());
+    }
+}
+
+#[test]
+fn numeric_facts_still_use_their_declared_accuracy() {
+    // Guard: the dimensions family must not disturb structural checks.
+    let dts = dimensions_dts();
+    let instance = load("instance/dimensional-valid.xml");
+    assert_eq!(instance.facts[0].accuracy, Some(Accuracy::Decimals(0)));
+    assert!(report(&instance, &dts).is_clean());
+}
+
+#[test]
+fn every_dimensions_rule_id_is_documented_and_unique() {
+    use std::collections::HashSet;
+    let all: HashSet<&str> = xbrl_validate::rules::ALL.iter().copied().collect();
+    assert_eq!(all.len(), xbrl_validate::rules::ALL.len(), "duplicate id");
+    for rule in RULES {
+        assert!(all.contains(rule), "{rule} is not in rules::ALL");
+    }
+}

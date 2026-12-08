@@ -2,7 +2,9 @@
 //!
 //! Only direct item facts are supported. Tuples, footnotes, linkbase/role refs
 //! and fraction content fail closed until their semantics are implemented.
-//! Segment/scenario extension trees are preserved without DTS interpretation.
+//! Segment/scenario extension trees are preserved; `xbrldi` member elements
+//! among them are additionally typed into [`Context::dimensions`] without
+//! deciding dimensional validity (XBRL Dimensions 1.0 §2.1.3).
 //! No taxonomy is loaded and extraction never asserts validity.
 //! Specification: XBRL 2.1 REC 2003-12-31, errata 2013-02-20, §§4.1–4.8;
 //! lexical forms follow XML Schema 1.0 Part 2.
@@ -647,7 +649,10 @@ fn resolve_qname_without_default(
         _ => return Err("invalid lexical QName"),
     };
     let Some(prefix) = prefix else {
-        return QName::new(None, "", local).map_err(|_| "invalid unprefixed QName");
+        // XML Schema 1.0 Part 2 §3.2.18: an unprefixed QName value has no
+        // namespace, and QName permits the absent (empty) namespace URI.
+        return Ok(QName::from_validated_shared(None, Arc::from(""), local)
+            .expect("NCName already checked"));
     };
     let namespace = scope
         .resolve(Some(prefix))

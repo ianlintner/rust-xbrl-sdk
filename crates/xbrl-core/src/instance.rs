@@ -56,7 +56,7 @@ pub struct Context {
 
 /// The XBRL Dimensions 1.0 `xbrldi` namespace (`xbrldi` prefix by convention),
 /// which holds the `segment`/`scenario` member elements of a context.
-pub const XBRL_DI: &str = "http://xbrl.org/2006/xbrldi";
+pub const XBRL_DI: &str = "http://www.xbrl.org/2006/xbrldi";
 
 /// Which context element of a context stated a dimensional member
 /// (Dimensions 1.0 §2.1.3 `xbrldt:contextElement`).

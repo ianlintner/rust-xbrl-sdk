@@ -37,11 +37,38 @@ enum Stated {
     Undecidable,
 }
 
+/// What one context states, keyed by dimension: the outcome plus the context
+/// element(s) that stated it, which is what `xbrldt:contextElement` compares.
+#[derive(Debug, Clone, Default)]
+struct StatedAspects(BTreeMap<String, (Stated, Vec<ContextPart>)>);
+
+impl StatedAspects {
+    fn get(&self, dimension: &QName) -> Option<Stated> {
+        self.0.get(&dimension.to_clark()).map(|(stated, _)| *stated)
+    }
+
+    fn insert(&mut self, aspect: &DimensionalAspect, stated: Stated) {
+        let entry = self
+            .0
+            .entry(aspect.dimension.to_clark())
+            .or_insert((stated, Vec::new()));
+        entry.1.push(aspect.part);
+    }
+
+    /// Whether `dimension` is stated in `element`.
+    fn stated_in(&self, dimension: &QName, element: ContextElement) -> bool {
+        let part = part_of(element);
+        self.0
+            .get(&dimension.to_clark())
+            .is_some_and(|(_, parts)| parts.contains(&part))
+    }
+}
+
 /// Runs the Dimensions rule family, emitting through `emit` so the report keeps
 /// its deterministic order and finding budget.
 pub(crate) fn check(instance: &Instance, dts: &Dts, emit: &mut impl FnMut(Diagnostic)) {
     let mut seen: HashSet<(&str, &QName)> = HashSet::new();
-    let mut per_context: BTreeMap<String, BTreeMap<String, Stated>> = BTreeMap::new();
+    let mut per_context: BTreeMap<String, StatedAspects> = BTreeMap::new();
     for context in &instance.contexts {
         for aspect in &context.dimensions {
             // Several `all`/`notAll` uses in different ELRs may share a
@@ -53,7 +80,7 @@ pub(crate) fn check(instance: &Instance, dts: &Dts, emit: &mut impl FnMut(Diagno
             per_context
                 .entry(context.id.clone())
                 .or_default()
-                .insert(aspect.dimension.to_clark(), outcome);
+                .insert(aspect, outcome);
         }
     }
     check_hypercubes(instance, dts, &per_context, emit);
@@ -325,17 +352,17 @@ fn stated_in(context: &Context, element: ContextElement) -> Vec<&DimensionalAspe
 
 /// §2.3 (all) and §2.4 (notAll): is the fact dimensional-valid in its context?
 ///
-/// A fact's primary item may use several hypercubes; each `all` use must accept
-/// the context, and the `notAll` uses together must contain one combination the
-/// context matches (§2.4 uses the union of the hypercubes of an ELR).
+/// A primary item may use several hypercubes: every `all` use must accept the
+/// context and, when any `notAll` use exists, the context must match at least
+/// one of the `notAll` combinations (§2.4).
 fn check_hypercubes(
     instance: &Instance,
     dts: &Dts,
-    per_context: &BTreeMap<String, BTreeMap<String, Stated>>,
+    per_context: &BTreeMap<String, StatedAspects>,
     emit: &mut impl FnMut(Diagnostic),
 ) {
     let model = dts.dimensions();
-    let none = BTreeMap::new();
+    let none = StatedAspects::default();
     let contexts: HashMap<&str, &Context> = instance
         .contexts
         .iter()
@@ -383,14 +410,12 @@ fn check_hypercubes(
 }
 
 /// §2.4: one declared combination of a `notAll` use. The context must state no
-/// dimension outside the hypercube, and must state every usable dimension of
-/// the hypercube (an unusable one can never legally be stated).
-fn combination_matches(
-    context: &Context,
-    hypercube: &Hypercube,
-    stated: &BTreeMap<String, Stated>,
-) -> bool {
-    let members = stated_in(context, hypercube.use_.context_element);
+/// dimension outside the hypercube in its contextElement, and must state every
+/// usable dimension of the hypercube there (an unusable one can never legally
+/// be stated).
+fn combination_matches(context: &Context, hypercube: &Hypercube, stated: &StatedAspects) -> bool {
+    let element = hypercube.use_.context_element;
+    let members = stated_in(context, element);
     let declared = |aspect: &DimensionalAspect| {
         hypercube
             .dimensions
@@ -400,10 +425,11 @@ fn combination_matches(
     if !members.iter().all(|aspect| declared(aspect)) {
         return false;
     }
-    hypercube
-        .dimensions
-        .iter()
-        .all(|dim| !dim.is_usable() || stated.get(&dim.concept.to_clark()) == Some(&Stated::Valid))
+    hypercube.dimensions.iter().all(|dim| {
+        !dim.is_usable()
+            || (stated.stated_in(&dim.concept, element)
+                && stated.get(&dim.concept) == Some(Stated::Valid))
+    })
 }
 
 /// One `all`/`notAll` use of `fact.concept` against the context's members:
@@ -412,27 +438,14 @@ fn check_use(
     context: &Context,
     fact: &Fact,
     hypercube: &Hypercube,
-    stated: &BTreeMap<String, Stated>,
+    stated: &StatedAspects,
     emit: &mut impl FnMut(Diagnostic),
 ) {
     let use_ = &hypercube.use_;
     let members = stated_in(context, use_.context_element);
-    // §2.1: a stated dimension must be usable inside this hypercube.
-    for dim in &hypercube.dimensions {
-        if !dim.is_usable() && stated.contains_key(&dim.concept.to_clark()) {
-            emit(finding(
-                rules::DIMENSION_HYPERCUBE_INVALID,
-                format!(
-                    "{}: context {:?} states {}, which is xbrldt:usable=\"false\" in {}",
-                    fact.concept.to_prefixed(),
-                    context.id,
-                    dim.concept.to_prefixed(),
-                    use_.hypercube.to_prefixed()
-                ),
-                Some(fact.span),
-            ));
-        }
-    }
+    // §2.1: a usable="false" dimension stated in this hypercube is reported
+    // once on the context (DIMENSION_MEMBER_INVALID); the fact is not charged
+    // a second time for the same defect.
     // §2.4: closed="true" prohibits every dimension the hypercube does not
     // declare, in the hypercube's own contextElement.
     if use_.is_closed() {
@@ -462,23 +475,30 @@ fn check_use(
         return;
     }
     // §2.3: a primary item with an `all` hypercube must be combined with a
-    // member of every usable dimension of that hypercube in its contextElement.
+    // usable member of every usable dimension of that hypercube, stated in the
+    // hypercube's contextElement.
     for dim in &hypercube.dimensions {
-        if !dim.is_usable() || stated.contains_key(&dim.concept.to_clark()) {
+        if !dim.is_usable() {
             continue;
         }
-        emit(finding(
-            rules::DIMENSION_HYPERCUBE_INVALID,
-            format!(
-                "{}: context {:?} states no member for {} in {}, which the all hypercube {} \
-                 requires",
-                fact.concept.to_prefixed(),
-                context.id,
-                dim.concept.to_prefixed(),
-                use_.context_element.as_str(),
-                use_.hypercube.to_prefixed()
-            ),
-            Some(fact.span),
-        ));
+        match stated.get(&dim.concept) {
+            Some(Stated::Valid) if stated.stated_in(&dim.concept, use_.context_element) => {}
+            Some(Stated::Valid) | Some(Stated::Undecidable) | None => {
+                emit(finding(
+                    rules::DIMENSION_HYPERCUBE_INVALID,
+                    format!(
+                        "{}: context {:?} states no member for {} in {}, which the all hypercube \
+                         {} requires",
+                        fact.concept.to_prefixed(),
+                        context.id,
+                        dim.concept.to_prefixed(),
+                        use_.context_element.as_str(),
+                        use_.hypercube.to_prefixed()
+                    ),
+                    Some(fact.span),
+                ));
+            }
+            Some(Stated::Invalid) => {} // Reported on the context itself.
+        }
     }
 }

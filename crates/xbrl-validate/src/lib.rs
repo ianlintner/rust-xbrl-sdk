@@ -1,7 +1,8 @@
 //! Core XBRL validation with rule-coded, source-provenant diagnostics.
 //!
 //! This crate validates an already-parsed [`Instance`] against structural,
-//! reference, duplicate-consistency and calculation rule families. It never
+//! reference, duplicate-consistency, calculation and XBRL Dimensions rule
+//! families. It never
 //! returns a bare "valid" verdict: [`ValidationReport`] records which rules ran
 //! and every finding with its severity and source span.
 //!
@@ -16,13 +17,18 @@
 //! * Calculation consistency uses the XBRL 2.1 §5.2.5.2 decimals-based rounding
 //!   model for the supported subset. Calculations 1.1 is **not** implemented
 //!   and never claimed.
+//! * XBRL Dimensions 1.0 Recommendation 2012-01-25 with errata, §2.1–2.4
+//!   (explicit and typed members, defaults, `all`/`notAll`, `closed`,
+//!   `contextElement`, `usable`): <https://www.xbrl.org/specification/dimensions/rec-2012-01-25/>
 //!
 //! # Scope and fail-closed policy
 //!
 //! Supported: direct numeric and nonnumeric item facts, one `contextRef` and
 //! optional `unitRef`, exact decimal comparison, `decimals`/`precision` accuracy
 //! converted per XBRL 2.1 §4.6.6, normalized duplicate detection over context
-//! aspects, and one-level calculation summation from the calculation linkbase.
+//! aspects (including stated dimensions), one-level calculation summation from
+//! the calculation linkbase, and the Dimensions rules in the `dimensions`
+//! module.
 //!
 //! Explicit limitations: the parsed `Fact` model has no `xml:lang` or
 //! parent-element field, so duplicate detection cannot compare those aspects
@@ -31,14 +37,16 @@
 //! s-equal semantics. Numeric `unitRef` presence is checked as a reference,
 //! not as a taxonomy-derived concept-type requirement.
 //!
-//! Unsupported inputs this crate can detect — non-empty extension
-//! `segment`/`scenario` content, mixed or unrepresentable accuracy, missing
-//! DTS for calculation checks, unsupported weights and budget overruns —
+//! Unsupported inputs this crate can detect — `segment`/`scenario` extension
+//! content that is not an `xbrldi` member, a dimension or member declared
+//! outside the extension DTS, typed-member values whose XML Schema type cannot
+//! be checked here, mixed or unrepresentable accuracy, missing DTS for
+//! calculation or dimension checks, unsupported weights and budget overruns —
 //! produce an explicit [`rules::UNSUPPORTED`] or [`rules::LIMIT_EXCEEDED`]
 //! finding; they never yield a finding-free report. Constructs absent from the
-//! extracted model, including tuples, `xsi:type` substitution, XBRL Dimensions
-//! interpretation, calculations 1.1, formula and filing profiles, are out of
-//! scope here and are not claimed to be diagnosed.
+//! extracted model, including tuples, `xsi:type` substitution, dimensional
+//! calculation consistency, calculations 1.1, formula and filing profiles, are
+//! out of scope here and are not claimed to be diagnosed.
 //!
 //! Fixtures and their provenance are documented in `docs/core-validation.md`
 //! and `crates/xbrl-validate/tests/validation.rs`.
