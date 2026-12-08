@@ -103,7 +103,10 @@ pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel,
             roles.insert(concept.name.to_clark(), role);
         }
     }
-    let mut declarations: Vec<TypedDomainDeclaration> = Vec::new();
+    // `xbrldt:typedDomainRef` is only meaningful on a dimension and only names
+    // an element declaration of a discovered schema; anything else fails
+    // closed rather than producing a half-typed dimension.
+    let mut typed_domain_refs: BTreeMap<String, QName> = BTreeMap::new();
     for (_uri, parsed) in parsed {
         let ParsedDocument::Schema(schema) = parsed else {
             continue;
@@ -111,44 +114,30 @@ pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel,
         for declaration in &schema.typed_domains {
             let target =
                 resolved_typed_domain(declaration, ids, alias_paths, aliases, &schema.element_ids)?;
-            match roles.get(&declaration.concept.to_clark()) {
-                Some(DimensionalRole::Dimension) => {
-                    declarations.push(TypedDomainDeclaration::Typed {
-                        dimension: declaration.concept.clone(),
-                        typed_domain_ref: target,
-                    });
-                }
-                _ => declarations.push(TypedDomainDeclaration::Misplaced {
+            let declaration = match roles.get(&declaration.concept.to_clark()) {
+                Some(DimensionalRole::Dimension) => TypedDomainDeclaration::Typed {
+                    dimension: declaration.concept.clone(),
+                    typed_domain_ref: target,
+                },
+                _ => TypedDomainDeclaration::Misplaced {
                     concept: declaration.concept.clone(),
                     typed_domain_ref: target,
-                }),
+                },
+            };
+            if let TypedDomainDeclaration::Misplaced { concept, .. } = &declaration {
+                return Err(diagnostic(
+                    rules::INVALID_STRUCTURE,
+                    format!(
+                        "xbrldt:typedDomainRef is declared on {}, which is not an \
+                         xbrldt:dimensionItem",
+                        concept.to_clark()
+                    ),
+                    None,
+                ));
             }
-        }
-    }
-    // Every typed-domain declaration must be on an xbrldt:dimensionItem.
-    for declaration in &declarations {
-        if let TypedDomainDeclaration::Misplaced { concept, .. } = declaration {
-            return Err(diagnostic(
-                rules::INVALID_STRUCTURE,
-                format!(
-                    "xbrldt:typedDomainRef is declared on {}, which is not an \
-                     xbrldt:dimensionItem",
-                    concept.to_clark()
-                ),
-                None,
-            ));
-        }
-    }
-    let mut typed_domain_refs: BTreeMap<String, QName> = BTreeMap::new();
-    for declaration in &declarations {
-        if let TypedDomainDeclaration::Typed {
-            dimension,
-            typed_domain_ref,
-        } = declaration
-        {
             typed_domain_refs
-                .entry(dimension.to_clark())
-                .or_insert_with(|| typed_domain_ref.clone());
+                .entry(declaration.concept().to_clark())
+                .or_insert_with(|| declaration.typed_domain_ref().clone());
         }
     }
 
