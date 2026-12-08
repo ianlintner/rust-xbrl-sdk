@@ -23,9 +23,15 @@
 use std::collections::BTreeMap;
 
 use xbrl_core::diagnostic::SourceSpan;
+use xbrl_core::namespaces::XBRL_DT;
 use xbrl_core::qname::QName;
 
 use crate::model::Elr;
+
+/// The XBRL Dimensions 1.0 namespace (`xbrldt` prefix by convention). It holds
+/// the `hypercubeItem`/`dimensionItem` substitution groups, the
+/// `typedDomainRef` attribute and the arc attributes this crate reads.
+pub const XBRLDT_NS: &str = XBRL_DT;
 
 /// Arcrole `http://xbrl.org/int/dim/arcrole/all` (Dimensions 1.0 §3.1.2).
 pub const ALL: &str = "http://xbrl.org/int/dim/arcrole/all";
@@ -64,20 +70,9 @@ pub fn is_dimensional_arcrole(arcrole: &str) -> bool {
     ALL_ARCROLES.contains(&arcrole)
 }
 
-/// The definition-link arcroles whose source element is a hypercube.
-#[must_use]
-pub fn is_hypercube_parent_arcrole(arcrole: &str) -> bool {
-    PRIMARY_HYPERCUBE_ARCROLES.contains(&arcrole)
-        || arcrole == HYPERCUBE_DIMENSION
-        || arcrole == DIMENSION_DEFAULT
-}
-
-/// The definition-link arcroles whose source element is a dimension.
-#[must_use]
-pub fn is_dimension_parent_arcrole(arcrole: &str) -> bool {
-    DIMENSION_DOMAIN_ARCROLES.contains(&arcrole)
-}
-
+/// The scope of one default member, when several `dimension-default` arcs
+/// disagree: index of the default arc in [`crate::dts::Dts::relationships`].
+pub type DefaultArcIndex = usize;
 /// What a concept declares itself to be through its substitution group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DimensionalRole {
@@ -97,6 +92,39 @@ pub enum HypercubeKind {
     NotAll,
 }
 
+/// The `contextElement` of a hypercube; the attribute is mandatory on
+/// `all`/`notAll` arcs (Dimensions 1.0 §3.1.2, §3.1.3), so there is no
+/// default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ContextElement {
+    /// `segment`: dimensional members are used in the context's segment.
+    Segment,
+    /// `scenario`: dimensional members are used in the context's scenario.
+    Scenario,
+}
+
+impl ContextElement {
+    /// Parses the lexical form of `xbrldt:contextElement`; anything other than
+    /// `segment` or `scenario` is `None`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "segment" => Some(Self::Segment),
+            "scenario" => Some(Self::Scenario),
+            _ => None,
+        }
+    }
+
+    /// The lexical form of the attribute.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Segment => "segment",
+            Self::Scenario => "scenario",
+        }
+    }
+}
+
 /// One hypercube as used by a primary item in one extended link role.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HypercubeUse {
@@ -108,24 +136,23 @@ pub struct HypercubeUse {
     pub hypercube: QName,
     /// `all` or `notAll`.
     pub kind: HypercubeKind,
-    /// `contextElement` attribute (`segment` or `scenario`); `None` means the
-    /// attribute was absent and the Dimensions 1.0 default applies.
-    pub context_element: Option<String>,
-    /// `closed` attribute when present; `None` means absent.
+    /// `xbrldt:contextElement` attribute, always present on an accepted
+    /// `all`/`notAll` arc; a missing or invalid value is a load error.
+    pub context_element: ContextElement,
+    /// `xbrldt:closed` attribute when present; `None` means absent.
     pub closed: Option<bool>,
     /// Span of the arc that declared this use.
     pub span: Option<SourceSpan>,
 }
 
 impl HypercubeUse {
-    /// The effective context element; absent `contextElement` defaults to
-    /// `scenario` (Dimensions 1.0 §3.1.2/§3.1.3).
+    /// The `contextElement` of this use.
     #[must_use]
-    pub fn effective_context_element(&self) -> &str {
-        self.context_element.as_deref().unwrap_or("scenario")
+    pub fn context_element(&self) -> ContextElement {
+        self.context_element
     }
 
-    /// The effective `closed` flag; absent `closed` defaults to `false`.
+    /// The effective `closed` flag; absent `xbrldt:closed` means open.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.closed.unwrap_or(false)
@@ -150,17 +177,17 @@ pub enum DimensionKind {
 /// One explicit dimension's domain, walked in its `targetRole` network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Domain {
-    /// Domain element targeted by `dimension-domain` (or `dimension-default`).
+    /// Domain element targeted by `dimension-domain`.
     pub head: QName,
-    /// Extended link role whose `domain-member` arcs were walked. This is the
-    /// arc's `xbrldt:targetRole` when present (Dimensions 1.0 §2.1.4), else the
-    /// `hypercube-dimension` network's role.
+    /// Extended link role whose `domain-member` arcs were walked: the
+    /// `dimension-domain` arc's `xbrldt:targetRole` when present, else the
+    /// `hypercube-dimension` arc's `xbrldt:targetRole`, else the
+    /// `hypercube-dimension` arc's own extended link role (Dimensions 1.0
+    /// §2.1.4).
     pub target_role: Elr,
     /// Every member below `head`, depth-first in arc order, depth-first
     /// pre-order. Does not include `head`.
     pub members: Vec<DomainMember>,
-    /// The declared default member, if any (from `dimension-default`).
-    pub default: Option<QName>,
 }
 
 /// A domain member reached through `domain-member` arcs.
@@ -188,6 +215,19 @@ impl DomainMember {
     }
 }
 
+/// The default member of an explicit dimension. A default belongs to the
+/// dimension, not to a domain or an extended link role: at most one
+/// `dimension-default` arc per dimension is accepted anywhere in the DTS
+/// (Dimensions 1.0 §3.2.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultMember {
+    /// The default member concept (the `dimension-default` arc target).
+    pub member: QName,
+    /// Extended link role of the `dimension-default` arc; informational, it
+    /// is not part of the default's identity.
+    pub elr: Elr,
+}
+
 /// One dimension reachable from a hypercube.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dimension {
@@ -195,14 +235,17 @@ pub struct Dimension {
     pub concept: QName,
     /// Extended link role of the `hypercube-dimension` arc.
     pub elr: Elr,
-    /// Raw `usable` attribute of the `hypercube-dimension` arc.
+    /// `xbrldt:usable` attribute of the `hypercube-dimension` arc.
     pub usable: Option<bool>,
-    /// Raw `xbrldt:targetRole` attribute of the `hypercube-dimension` arc.
+    /// `xbrldt:targetRole` attribute of the `hypercube-dimension` arc.
     pub target_role: Option<String>,
     /// Explicit or typed definition.
     pub kind: DimensionKind,
-    /// Domains reached from this dimension for this hypercube, in arc order.
+    /// Domains of an explicit dimension, in `dimension-domain` arc order. A
+    /// typed dimension has no domains.
     pub domains: Vec<Domain>,
+    /// The declared default member, if any. At most one per dimension.
+    pub default: Option<DefaultMember>,
 }
 
 impl Dimension {
@@ -221,6 +264,12 @@ impl Dimension {
             DimensionKind::Typed { typed_domain_ref } => Some(typed_domain_ref),
             DimensionKind::Explicit => None,
         }
+    }
+
+    /// The default member concept, if this dimension declares one.
+    #[must_use]
+    pub fn default_member(&self) -> Option<&QName> {
+        self.default.as_ref().map(|default| &default.member)
     }
 }
 
@@ -243,7 +292,8 @@ pub enum TypedDomainDeclaration {
         /// Element named by `xbrldt:typedDomainRef`.
         typed_domain_ref: QName,
     },
-    /// An `xbrldt:typedDomainRef` on a concept that is not a dimension.
+    /// An `xbrldt:typedDomainRef` on a concept that is not an
+    /// `xbrldt:dimensionItem`.
     Misplaced {
         /// The offending concept.
         concept: QName,
@@ -252,10 +302,35 @@ pub enum TypedDomainDeclaration {
     },
 }
 
+impl TypedDomainDeclaration {
+    /// The dimension (or misplaced concept) that carries the declaration.
+    #[must_use]
+    pub fn concept(&self) -> &QName {
+        match self {
+            Self::Typed { dimension, .. } => dimension,
+            Self::Misplaced { concept, .. } => concept,
+        }
+    }
+
+    /// The element named by `xbrldt:typedDomainRef`.
+    #[must_use]
+    pub fn typed_domain_ref(&self) -> &QName {
+        match self {
+            Self::Typed {
+                typed_domain_ref, ..
+            }
+            | Self::Misplaced {
+                typed_domain_ref, ..
+            } => typed_domain_ref,
+        }
+    }
+}
+
 /// The discovered dimensional model. Queries never parse or read files.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DimensionModel {
     roles: BTreeMap<String, DimensionalRole>,
+    typed_domain_refs: BTreeMap<String, QName>,
     hypercubes: Vec<Hypercube>,
 }
 
@@ -263,9 +338,21 @@ impl DimensionModel {
     /// Builds a model from its sorted parts (crate-internal construction).
     pub(crate) fn new(
         roles: BTreeMap<String, DimensionalRole>,
+        typed_domain_refs: BTreeMap<String, QName>,
         hypercubes: Vec<Hypercube>,
     ) -> Self {
-        Self { roles, hypercubes }
+        Self {
+            roles,
+            typed_domain_refs,
+            hypercubes,
+        }
+    }
+
+    /// The typed domain element declared by an `xbrldt:dimensionItem` through
+    /// `xbrldt:typedDomainRef`, whether or not any hypercube uses it.
+    #[must_use]
+    pub fn typed_domain_ref(&self, dimension: &QName) -> Option<&QName> {
+        self.typed_domain_refs.get(&dimension.to_clark())
     }
 
     /// Every hypercube use in the DTS, in `(ELR, primary item, arc)` order.

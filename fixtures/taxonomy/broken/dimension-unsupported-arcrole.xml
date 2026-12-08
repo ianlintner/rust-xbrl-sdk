@@ -2,6 +2,7 @@
 <!-- Authored negative fixture: essence-alias is an XBRL 2.1 definition arcrole
      this crate does not interpret, so it is reported as unsupported. -->
 <link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
                xmlns:xlink="http://www.w3.org/1999/xlink">
   <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/broken">
     <link:loc xlink:type="locator" xlink:href="dimension-unsupported-arcrole.xsd#Item" xlink:label="item"/>

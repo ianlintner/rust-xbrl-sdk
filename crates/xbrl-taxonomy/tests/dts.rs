@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use xbrl_core::qname::QName;
-use xbrl_taxonomy::dimensions::{DimensionKind, DimensionalRole, HypercubeKind};
+use xbrl_taxonomy::dimensions::{ContextElement, DimensionKind, DimensionalRole, HypercubeKind};
 use xbrl_taxonomy::dts::{Dts, DtsBuilder, DtsLimits, LinkbaseKind};
 use xbrl_taxonomy::rules;
 
@@ -441,7 +441,7 @@ fn definition_arcs_are_retained_as_definition_relationships() {
         .iter()
         .filter(|r| r.kind == LinkbaseKind::Definition)
         .collect();
-    assert_eq!(definition.len(), 12, "{definition:#?}");
+    assert_eq!(definition.len(), 13, "{definition:#?}");
     // Definition arcs never enter the presentation/calculation graphs; the
     // dimensional model, not a graph walk, is how they are consumed.
     assert!(dts.presentation_roots().is_empty());
@@ -452,7 +452,7 @@ fn definition_arcs_are_retained_as_definition_relationships() {
             .map(|root| root.edge().kind)
             .collect::<Vec<_>>(),
         vec![LinkbaseKind::Definition; 2],
-        "definition roots are the two hypercubes, one per extended link"
+        "definition roots: the product and segment hypercubes, one per extended link"
     );
 }
 
@@ -465,8 +465,8 @@ fn all_hypercube_use_is_linked_to_its_primary_item() {
     assert_eq!(use_.hypercube, dim("RevenueByProduct"));
     assert_eq!(use_.kind, HypercubeKind::All);
     assert_eq!(use_.elr, "http://example.com/role/revenue");
-    assert_eq!(use_.context_element, None);
-    assert_eq!(use_.effective_context_element(), "scenario");
+    assert_eq!(use_.context_element(), ContextElement::Scenario);
+    assert_eq!(use_.context_element.as_str(), "scenario");
     assert_eq!(use_.closed, Some(true));
     assert!(use_.is_closed());
 }
@@ -479,8 +479,7 @@ fn not_all_hypercube_use_takes_the_primary_item_from_the_target() {
     let use_ = &hypercubes[0].use_;
     assert_eq!(use_.hypercube, dim("RevenueBySegment"));
     assert_eq!(use_.kind, HypercubeKind::NotAll);
-    assert_eq!(use_.context_element.as_deref(), Some("segment"));
-    assert_eq!(use_.effective_context_element(), "segment");
+    assert_eq!(use_.context_element(), ContextElement::Segment);
     assert_eq!(use_.closed, None);
     assert!(!use_.is_closed());
     assert!(
@@ -521,7 +520,9 @@ fn explicit_dimension_walks_domain_members_with_usable_and_default() {
     let domain = &product.domains[0];
     assert_eq!(domain.head, dim("AllProducts"));
     assert_eq!(domain.target_role, "http://example.com/role/revenue");
-    assert_eq!(domain.default, Some(dim("AllProducts")));
+    assert_eq!(product.default_member(), Some(&dim("AllProducts")));
+    let default = product.default.as_ref().expect("a declared default");
+    assert_eq!(default.member, dim("AllProducts"));
     let members: Vec<_> = domain
         .members
         .iter()
@@ -563,7 +564,11 @@ fn target_role_reads_members_from_another_extended_link() {
     assert_eq!(region.domains.len(), 1);
     let domain = &region.domains[0];
     assert_eq!(domain.target_role, "http://example.com/role/region-domain");
-    assert_eq!(domain.default, None);
+    assert_eq!(
+        region.default_member(),
+        Some(&dim("North")),
+        "a default declared in a separate ELR belongs to the dimension"
+    );
     let names: Vec<_> = domain
         .members
         .iter()

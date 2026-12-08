@@ -38,10 +38,7 @@ use xbrl_xml::reader::{StartElement, XmlEvent, XmlReader};
 use xbrl_xml::resolver::{DocumentRoot, ResolvedFile, Resolver};
 use xbrl_xml::uri::Uri;
 
-use crate::dimensions::{
-    self, Dimension, DimensionKind, DimensionModel, DimensionalRole, Domain, DomainMember,
-    Hypercube, HypercubeKind, HypercubeUse,
-};
+use crate::dimensions::{self, DimensionModel};
 pub use crate::model::LinkbaseKind;
 use crate::model::{
     Concept, DiscoveredDocument, DocumentKind, Elr, GraphChild, Label, Relationship, TypeDefinition,
@@ -56,7 +53,7 @@ const PARENT_CHILD: &str = "http://www.xbrl.org/2003/arcrole/parent-child";
 const SUMMATION_ITEM: &str = "http://www.xbrl.org/2003/arcrole/summation-item";
 const CONCEPT_LABEL: &str = "http://www.xbrl.org/2003/arcrole/concept-label";
 
-fn diagnostic(rule: &str, message: impl Into<String>, span: Option<SourceSpan>) -> Diagnostic {
+pub(crate) fn diagnostic(rule: &str, message: impl Into<String>, span: Option<SourceSpan>) -> Diagnostic {
     Diagnostic::new(
         RuleId::new(rule).expect("a static rule id"),
         Severity::Error,
@@ -309,6 +306,28 @@ impl Discovery<'_> {
                     ));
                 }
             }
+            for (id, name) in &schema.element_ids {
+                // An element id is also an XML ID; an id that names no
+                // representable QName cannot be an arc target. Ids already
+                // counted as concepts/types are not counted again.
+                if schema.ids.contains_key(id) {
+                    // Already indexed once, with its concept or type name.
+                    continue;
+                }
+                if name.is_none() {
+                    continue;
+                }
+                if ids
+                    .insert((document.path.clone(), id.clone()), name.clone())
+                    .is_some()
+                {
+                    return Err(diagnostic(
+                        rules::DUPLICATE_ID,
+                        format!("XML ID {id:?} is declared more than once in {uri}"),
+                        None,
+                    ));
+                }
+            }
             for concept in &schema.concepts {
                 count += 1;
                 check_limit(count, max)?;
@@ -537,7 +556,7 @@ impl Discovery<'_> {
             .enumerate()
             .map(|(i, concept)| (concept.name.to_clark(), i))
             .collect();
-        dts.dimensions = build_dimensions(
+        dts.dimensions = crate::dimensions_build::build_dimensions(
             &self.parsed,
             &dts.concepts,
             &dts.concept_index,
@@ -545,6 +564,7 @@ impl Discovery<'_> {
             &alias_paths,
             &self.aliases,
             &dts.relationships,
+            max,
         )?;
         dts.types = types.into_values().collect();
         dts.labels.sort_by(|a, b| {
@@ -560,7 +580,7 @@ impl Discovery<'_> {
     }
 }
 
-fn check_limit(count: usize, max: usize) -> Result<(), Diagnostic> {
+pub(crate) fn check_limit(count: usize, max: usize) -> Result<(), Diagnostic> {
     if count > max {
         Err(diagnostic(
             rules::LIMIT_ITEMS,
@@ -580,7 +600,7 @@ fn locator_error(href: &str, span: SourceSpan) -> Diagnostic {
     )
 }
 
-fn arc_error(rule: &str, message: impl Into<String>, span: SourceSpan) -> Diagnostic {
+pub(crate) fn arc_error(rule: &str, message: impl Into<String>, span: SourceSpan) -> Diagnostic {
     diagnostic(rule, message, Some(span))
 }
 
@@ -852,7 +872,7 @@ impl PartialEq for Dts {
 impl Eq for Dts {}
 
 #[derive(Debug, Clone)]
-enum ParsedDocument {
+pub(crate) enum ParsedDocument {
     Schema(ParsedSchema),
     Linkbase(ParsedLinkbase),
 }
@@ -864,40 +884,40 @@ struct Reference {
 }
 
 #[derive(Debug, Clone, Default)]
-struct ParsedSchema {
+pub(crate) struct ParsedSchema {
     references: Vec<Reference>,
     concepts: Vec<Concept>,
     types: Vec<TypeDefinition>,
     /// Document-scoped XML IDs. `None` means an id on a nested element that
     /// does not name a top-level concept or type (not a valid arc target).
     ids: HashMap<String, Option<QName>>,
-    /// Top-level element ids, for resolving `xbrldt:typedDomainRef` fragments
-    /// (which name an element declaration, not necessarily a concept's type).
-    element_ids: HashSet<String>,
+    /// Top-level element ids. `None` means an element id whose name is not a
+    /// representable QName; both kinds resolve `xbrldt:typedDomainRef`.
+    pub(crate) element_ids: HashMap<String, Option<QName>>,
     /// Concepts carrying `xbrldt:typedDomainRef`, in document order.
-    typed_domains: Vec<TypedDomainDeclaration>,
+    pub(crate) typed_domains: Vec<RawTypedDomain>,
 }
 
-/// One `xbrldt:typedDomainRef` declaration, with the document scope needed to
-/// resolve its fragment after discovery has collected every XML ID.
+/// One `xbrldt:typedDomainRef` declaration as parsed, with the document scope
+/// needed to resolve its fragment after discovery has collected every XML ID.
 #[derive(Debug, Clone)]
-struct TypedDomainDeclaration {
-    concept: QName,
+pub(crate) struct RawTypedDomain {
+    pub(crate) concept: QName,
     /// Raw `xbrldt:typedDomainRef` value (URI with fragment).
-    reference: String,
+    pub(crate) reference: String,
     /// In-scope base at the declaring element.
-    base: Uri,
-    span: SourceSpan,
+    pub(crate) base: Uri,
+    pub(crate) span: SourceSpan,
 }
 
 #[derive(Debug, Clone, Default)]
-struct ParsedLinkbase {
+pub(crate) struct ParsedLinkbase {
     references: Vec<Reference>,
     links: Vec<ParsedExtendedLink>,
 }
 
 #[derive(Debug, Clone, Default)]
-struct ParsedExtendedLink {
+pub(crate) struct ParsedExtendedLink {
     elr: String,
     locs: Vec<ParsedLocator>,
     resources: Vec<ParsedLabelResource>,
@@ -905,7 +925,7 @@ struct ParsedExtendedLink {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedLocator {
+pub(crate) struct ParsedLocator {
     label: String,
     href: String,
     /// In-scope base at the locator, used to resolve the href document.
@@ -914,7 +934,7 @@ struct ParsedLocator {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedLabelResource {
+pub(crate) struct ParsedLabelResource {
     label: String,
     role: String,
     lang: Option<String>,
@@ -922,7 +942,7 @@ struct ParsedLabelResource {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedArc {
+pub(crate) struct ParsedArc {
     from: String,
     to: String,
     kind: LinkbaseKind,
@@ -1106,7 +1126,9 @@ fn parse_schema<R: std::io::Read>(
                         diagnostic(rules::INVALID_QNAME, e.to_string(), Some(start.span))
                     })?;
                     if let Some(id) = id {
-                        schema.element_ids.insert(id.to_owned());
+                        let name_for_id =
+                            QName::new(None, &target_namespace.clone(), name_local).ok();
+                        schema.element_ids.insert(id.to_owned(), name_for_id);
                     }
                     // XBRL Dimensions 1.0 §2.1: only a concept may name a typed
                     // domain. The reference is resolved after discovery,
@@ -1115,7 +1137,7 @@ fn parse_schema<R: std::io::Read>(
                         Uri::parse(reference).map_err(|e| {
                             diagnostic(rules::INVALID_STRUCTURE, e.to_string(), Some(start.span))
                         })?;
-                        schema.typed_domains.push(TypedDomainDeclaration {
+                        schema.typed_domains.push(RawTypedDomain {
                             concept: name.clone(),
                             reference: reference.to_owned(),
                             base: bases
@@ -1229,6 +1251,8 @@ fn parse_linkbase<R: std::io::Read>(
                 push_bindings(namespaces, &start, bases)?;
                 let in_linkbase = start.name.namespace() == Some(XBRL_LINKBASE);
                 let local = start.name.local_name();
+                if local == "definitionArc" {
+                }
                 if in_linkbase
                     && depth == 2
                     && matches!(
@@ -1333,17 +1357,19 @@ fn parse_linkbase<R: std::io::Read>(
                             weight,
                             preferred_label: attr(&start, None, "preferredLabel")
                                 .map(str::to_owned),
-                            // XBRL Dimensions 1.0 §2.1.3–2.1.4: usable,
-                            // contextElement, closed and targetRole are
-                            // unprefixed attributes on the arc element.
-                            target_role: attr(&start, None, "targetRole").map(str::to_owned),
-                            context_element: attr(&start, None, "contextElement")
+                            // XBRL Dimensions 1.0: usable, contextElement,
+                            // closed and targetRole are global attributes in
+                            // the xbrldt namespace (xbrldt-2005.xsd), written
+                            // `xbrldt:usable="false"` etc. on XBRL 2.1 arcs.
+                            target_role: attr(&start, Some(XBRL_DT), "targetRole")
                                 .map(str::to_owned),
-                            closed: attr(&start, None, "closed")
-                                .map(|value| parse_boolean(value, "closed", start.span))
+                            context_element: attr(&start, Some(XBRL_DT), "contextElement")
+                                .map(str::to_owned),
+                            closed: attr(&start, Some(XBRL_DT), "closed")
+                                .map(|value| parse_boolean(value, "xbrldt:closed", start.span))
                                 .transpose()?,
-                            usable: attr(&start, None, "usable")
-                                .map(|value| parse_boolean(value, "usable", start.span))
+                            usable: attr(&start, Some(XBRL_DT), "usable")
+                                .map(|value| parse_boolean(value, "xbrldt:usable", start.span))
                                 .transpose()?,
                             use_value,
                             priority_value,
@@ -1431,522 +1457,6 @@ fn parse_decimal(value: &str) -> Result<f64, Diagnostic> {
     })
 }
 
-// Builder appended by script; compiled into dts.rs.
-fn build_dimensions(
-    parsed: &[(String, ParsedDocument)],
-    concepts: &[Concept],
-    concept_index: &HashMap<String, usize>,
-    ids: &HashMap<(PathBuf, String), Option<QName>>,
-    alias_paths: &HashMap<String, PathBuf>,
-    aliases: &HashMap<PathBuf, HashSet<String>>,
-    relationships: &[Relationship],
-) -> Result<DimensionModel, Diagnostic> {
-    // 1. Element declarations named by `xbrldt:typedDomainRef`, keyed by the
-    // declaring concept (Dimensions 1.0 §2.1). The fragment must name an
-    // element declaration in a discovered schema; anything else fails closed.
-    let mut typed_domains: BTreeMap<String, Vec<(QName, SourceSpan)>> = BTreeMap::new();
-    for (_uri, parsed) in parsed {
-        let ParsedDocument::Schema(schema) = parsed else {
-            continue;
-        };
-        for declaration in &schema.typed_domains {
-            let target = Uri::parse(&declaration.reference)
-                .and_then(|reference| declaration.base.resolve(&reference))
-                .map_err(|error| {
-                    diagnostic(
-                        rules::INVALID_STRUCTURE,
-                        error.message().to_owned(),
-                        Some(declaration.span),
-                    )
-                })?;
-            let document = target.without_fragment().to_string();
-            // The named document must be discovered and the fragment must name
-            // an element declaration (not a type, not the schema root).
-            let in_dts = alias_paths.contains_key(&document)
-                && aliases
-                    .get(&alias_paths[&document])
-                    .is_some_and(|names| names.contains(&document));
-            let resolved = in_dts
-                .then(|| target.fragment())
-                .flatten()
-                .and_then(|fragment| {
-                    ids.get(&(alias_paths[&document].clone(), fragment.to_owned()))
-                        .cloned()
-                        .flatten()
-                })
-                .ok_or_else(|| {
-                    arc_error(
-                        rules::TYPED_DOMAIN_REF_UNRESOLVED,
-                        format!(
-                            "xbrldt:typedDomainRef {:?} does not name an element declaration in a \
-                             discovered schema",
-                            declaration.reference
-                        ),
-                        declaration.span,
-                    )
-                })?;
-            typed_domains
-                .entry(declaration.concept.to_clark())
-                .or_default()
-                .push((resolved, declaration.span));
-        }
-    }
-
-    // 2. Dimensional roles. A concept is a hypercube or a dimension when its
-    // substitution group names xbrldt:hypercubeItem / xbrldt:dimensionItem
-    // (Dimensions 1.0 §2.1); being the source of a dimensional arcrole is
-    // cross-checked against that declaration below.
-    let mut roles: BTreeMap<String, DimensionalRole> = BTreeMap::new();
-    for concept in concepts {
-        let local = concept
-            .substitution_group
-            .as_ref()
-            .filter(|group| group.namespace() == XBRL_DT)
-            .map(QName::local_name);
-        let role = match local {
-            Some("hypercubeItem") => Some(DimensionalRole::Hypercube),
-            Some("dimensionItem") => Some(DimensionalRole::Dimension),
-            _ => None,
-        };
-        if let Some(role) = role {
-            roles.insert(concept.name.to_clark(), role);
-        }
-    }
-    // Every typed-domain declaration must be on an xbrldt:dimensionItem.
-    for (concept, declarations) in &typed_domains {
-        if roles.get(concept) != Some(&DimensionalRole::Dimension) {
-            return Err(diagnostic(
-                rules::INVALID_STRUCTURE,
-                format!(
-                    "xbrldt:typedDomainRef is declared on {}, which is not an \
-                     xbrldt:dimensionItem",
-                    concept
-                ),
-                declarations.first().map(|(_, span)| *span),
-            ));
-        }
-    }
-
-    // 3. Index the dimensional arcs so every lookup preserves document order.
-    let mut hypercube_dimension: BTreeMap<(String, String), Vec<&Relationship>> = BTreeMap::new();
-    let mut domain_heads: BTreeMap<(String, String, String), Vec<&Relationship>> = BTreeMap::new();
-    let mut domain_defaults: BTreeMap<(String, String), Vec<&Relationship>> = BTreeMap::new();
-    let mut domain_members: BTreeMap<(String, String), Vec<&Relationship>> = BTreeMap::new();
-    let dimensional = || {
-        relationships
-            .iter()
-            .filter(|arc| arc.kind == LinkbaseKind::Definition)
-    };
-    for arc in dimensional() {
-        match arc.arcrole.as_str() {
-            dimensions::ALL | dimensions::NOT_ALL => {}
-            dimensions::HYPERCUBE_DIMENSION => {
-                // Dimensions 1.0 §3.2.1: the source is a hypercube and the
-                // target is a dimension.
-                require_role(
-                    &roles,
-                    concept_index,
-                    &arc.from,
-                    DimensionalRole::Hypercube,
-                    arc,
-                )?;
-                require_role(
-                    &roles,
-                    concept_index,
-                    &arc.to,
-                    DimensionalRole::Dimension,
-                    arc,
-                )?;
-                hypercube_dimension
-                    .entry((arc.elr.clone(), arc.from.to_clark()))
-                    .or_default()
-                    .push(arc);
-            }
-            dimensions::DIMENSION_DOMAIN => {
-                require_role(
-                    &roles,
-                    concept_index,
-                    &arc.from,
-                    DimensionalRole::Dimension,
-                    arc,
-                )?;
-                domain_heads
-                    .entry((arc.elr.clone(), arc.from.to_clark(), arc.arcrole.clone()))
-                    .or_default()
-                    .push(arc);
-            }
-            dimensions::DIMENSION_DEFAULT => continue,
-            dimensions::DOMAIN_MEMBER => {}
-            _ => unreachable!("definition arcroles are validated while parsing linkbases"),
-        }
-    }
-    // A default is legal only for an explicit dimension, and only one domain
-    // per (ELR, dimension) may carry defaults (Dimensions 1.0 §3.2.4).
-    for arc in dimensional().filter(|arc| arc.arcrole == dimensions::DIMENSION_DEFAULT) {
-        require_role(
-            &roles,
-            concept_index,
-            &arc.from,
-            DimensionalRole::Dimension,
-            arc,
-        )?;
-        if typed_domains.contains_key(&arc.from.to_clark()) {
-            return Err(diagnostic(
-                rules::DIMENSION_DEFAULT_ON_TYPED,
-                format!(
-                    "dimension-default names {} which is a typed dimension",
-                    arc.from.to_clark()
-                ),
-                arc.span,
-            ));
-        }
-        domain_defaults
-            .entry((arc.elr.clone(), arc.from.to_clark()))
-            .or_default()
-            .push(arc);
-    }
-    for ((elr, dimension), arcs) in &domain_defaults {
-        let domains: Vec<String> = arcs.iter().map(|arc| arc.to.to_clark()).collect();
-        let mut unique = domains.clone();
-        unique.sort();
-        unique.dedup();
-        if unique.len() > 1 {
-            return Err(diagnostic(
-                rules::MULTIPLE_DIMENSION_DEFAULT,
-                format!(
-                    "{} has dimension-default arcs to {} different domains in ELR {elr}",
-                    dimension,
-                    unique.len()
-                ),
-                arcs.first().and_then(|arc| arc.span),
-            ));
-        }
-    }
-    // Every domain head, from dimension-domain and dimension-default alike.
-    let mut explicit_heads: BTreeMap<(String, String), Vec<&Relationship>> = BTreeMap::new();
-    for ((elr, dimension, _), arcs) in &domain_heads {
-        explicit_heads
-            .entry((elr.clone(), dimension.clone()))
-            .or_default()
-            .extend(arcs.iter().copied());
-    }
-    // Members are grouped by (ELR, from) so a targetRole network can be walked. `domain-member` arcs are grouped by (ELR, from).
-    for arc in dimensional().filter(|arc| arc.arcrole == dimensions::DOMAIN_MEMBER) {
-        domain_members
-            .entry((arc.elr.clone(), arc.from.to_clark()))
-            .or_default()
-            .push(arc);
-    }
-    // A typed dimension may not define a domain head or a member tree.
-    for ((elr, dimension), arcs) in &explicit_heads {
-        let typed = concept_index
-            .get(dimension)
-            .is_some_and(|index| typed_domains.contains_key(&concepts[*index].name.to_clark()));
-        if typed {
-            return Err(diagnostic(
-                rules::DIMENSION_DEFAULT_ON_TYPED,
-                format!(
-                    "typed dimension {dimension} also declares explicit domain arcs in ELR {elr}"
-                ),
-                arcs.first().and_then(|arc| arc.span),
-            ));
-        }
-    }
-
-    // 4. One hypercube per all/notAll arc, with its dimensions in arc order.
-    let mut hypercubes: Vec<Hypercube> = Vec::new();
-    for arc in dimensional()
-        .filter(|arc| arc.arcrole == dimensions::ALL || arc.arcrole == dimensions::NOT_ALL)
-    {
-        let (primary_item, hypercube, kind) = match arc.arcrole.as_str() {
-            dimensions::ALL => (&arc.from, &arc.to, HypercubeKind::All),
-            _ => (&arc.to, &arc.from, HypercubeKind::NotAll),
-        };
-        if !concept_index.contains_key(&primary_item.to_clark()) {
-            return Err(arc_error(
-                rules::ARC_UNRESOLVED,
-                format!(
-                    "primary item {} of a {:?} arc is not a concept of this DTS",
-                    primary_item.to_clark(),
-                    arc.arcrole
-                ),
-                arc.span.unwrap_or_else(empty_span),
-            ));
-        }
-        let use_ = HypercubeUse {
-            primary_item: primary_item.clone(),
-            elr: arc.elr.clone(),
-            hypercube: hypercube.clone(),
-            kind,
-            context_element: arc.context_element.clone(),
-            closed: arc.closed,
-            span: arc.span,
-        };
-        let mut dimensions: Vec<Dimension> = Vec::new();
-        for hd in hypercube_dimension
-            .get(&(arc.elr.clone(), hypercube.to_clark()))
-            .into_iter()
-            .flatten()
-        {
-            let key = (hd.elr.clone(), hd.to.to_clark());
-            if let Some(declarations) = typed_domains.get(&hd.to.to_clark()) {
-                if explicit_heads.contains_key(&key) || domain_defaults.contains_key(&key) {
-                    return Err(diagnostic(
-                        rules::DIMENSION_DEFAULT_ON_TYPED,
-                        format!(
-                            "typed dimension {} also declares explicit domain arcs",
-                            hd.to.to_clark()
-                        ),
-                        hd.span,
-                    ));
-                }
-                let typed_domain_ref = declarations
-                    .first()
-                    .map(|(target, _)| target.clone())
-                    .expect("a declaration exists");
-                dimensions.push(Dimension {
-                    concept: hd.to.clone(),
-                    elr: hd.elr.clone(),
-                    usable: hd.usable,
-                    target_role: hd.target_role.clone(),
-                    kind: DimensionKind::Typed { typed_domain_ref },
-                    domains: Vec::new(),
-                });
-            } else {
-                dimensions.push(resolve_dimension(
-                    hd,
-                    &explicit_heads,
-                    &domain_defaults,
-                    &domain_members,
-                )?);
-            }
-        }
-        hypercubes.push(Hypercube { use_, dimensions });
-    }
-
-    // Every domain-member tree must be reachable from a resolved dimension;
-    // an orphan tree is a typed error rather than silently ignored data.
-    let mut reachable: HashSet<(String, String)> = HashSet::new();
-    for hypercube in &hypercubes {
-        for dimension in &hypercube.dimensions {
-            for domain in &dimension.domains {
-                collect_reachable(
-                    &domain.head,
-                    &domain.target_role,
-                    &domain_members,
-                    &mut reachable,
-                );
-            }
-        }
-    }
-    for (key, arcs) in &domain_members {
-        if !reachable.contains(key) {
-            let arc = arcs.first().copied().expect("a grouped arc");
-            return Err(arc_error(
-                rules::UNSUPPORTED,
-                format!(
-                    "domain-member arcs from {} in ELR {} are not reachable from any dimension",
-                    key.1, key.0
-                ),
-                arc.span.unwrap_or_else(empty_span),
-            ));
-        }
-    }
-
-    hypercubes.sort_by(|a, b| {
-        (
-            &a.use_.elr,
-            &a.use_.primary_item.to_clark(),
-            &a.use_.hypercube.to_clark(),
-        )
-            .cmp(&(
-                &b.use_.elr,
-                &b.use_.primary_item.to_clark(),
-                &b.use_.hypercube.to_clark(),
-            ))
-    });
-    Ok(DimensionModel::new(roles, hypercubes))
-}
-
-/// Confirms that an arc endpoint declares the dimensional role the arcrole
-/// requires, and that the endpoint exists in the DTS.
-fn require_role(
-    roles: &BTreeMap<String, DimensionalRole>,
-    concept_index: &HashMap<String, usize>,
-    concept: &QName,
-    expected: DimensionalRole,
-    arc: &Relationship,
-) -> Result<(), Diagnostic> {
-    if !concept_index.contains_key(&concept.to_clark()) {
-        return Err(arc_error(
-            rules::ARC_UNRESOLVED,
-            format!(
-                "{} of a {:?} arc is not a concept of this DTS",
-                concept.to_clark(),
-                arc.arcrole
-            ),
-            arc.span.unwrap_or_else(empty_span),
-        ));
-    }
-    match roles.get(&concept.to_clark()) {
-        Some(role) if *role == expected => Ok(()),
-        _ => Err(diagnostic(
-            rules::INVALID_STRUCTURE,
-            format!(
-                "{} is used as a {:?} by a {:?} arc but does not declare that substitution group",
-                concept.to_clark(),
-                expected,
-                arc.arcrole
-            ),
-            arc.span,
-        )),
-    }
-}
-
-fn empty_span() -> SourceSpan {
+pub(crate) fn empty_span() -> SourceSpan {
     SourceSpan::new(0, 0).expect("the empty span is always valid")
-}
-
-fn clark(concept: &QName) -> String {
-    concept.to_clark()
-}
-
-/// Resolves one `hypercube-dimension` arc into a [`Dimension`]. Explicit
-/// dimensions are walked in their `targetRole` network when one is given
-/// (Dimensions 1.0 §2.1.4); typed dimensions carry their domain element.
-fn resolve_dimension(
-    arc: &Relationship,
-    domain_heads: &BTreeMap<(String, String), Vec<&Relationship>>,
-    domain_defaults: &BTreeMap<(String, String), Vec<&Relationship>>,
-    domain_members: &BTreeMap<(String, String), Vec<&Relationship>>,
-) -> Result<Dimension, Diagnostic> {
-    let elr = arc.elr.clone();
-    let key = (elr.clone(), clark(&arc.to));
-    // An explicit dimension's domains, one entry per domain reached by a
-    // dimension-domain or dimension-default arc, in document order.
-    let mut heads: Vec<(QName, bool)> = Vec::new();
-    for arc in domain_heads.get(&key).into_iter().flatten() {
-        if !heads.iter().any(|(head, _)| head == &arc.to) {
-            heads.push((arc.to.clone(), false));
-        }
-    }
-    for arc in domain_defaults.get(&key).into_iter().flatten() {
-        match heads.iter_mut().find(|(head, _)| head == &arc.to) {
-            Some(entry) => entry.1 = true,
-            None => heads.push((arc.to.clone(), true)),
-        }
-    }
-    let target_role = arc.target_role.clone().unwrap_or_else(|| elr.clone());
-    let mut domains: Vec<Domain> = Vec::new();
-    for (head, is_default) in heads {
-        let members = walk_domain(&head, &target_role, domain_members)?;
-        domains.push(Domain {
-            head: head.clone(),
-            target_role: target_role.clone(),
-            members,
-            default: is_default.then_some(head),
-        });
-    }
-    Ok(Dimension {
-        concept: arc.to.clone(),
-        elr,
-        usable: arc.usable,
-        target_role: arc.target_role.clone(),
-        kind: DimensionKind::Explicit,
-        domains,
-    })
-}
-
-/// Walks `domain-member` arcs depth-first in arc order. A node already on the
-/// current path is a cycle (Dimensions 1.0 §3.2.3); a node reached twice on
-/// different paths is legal and appears once per path.
-fn walk_domain(
-    head: &QName,
-    elr: &str,
-    domain_members: &BTreeMap<(String, String), Vec<&Relationship>>,
-) -> Result<Vec<DomainMember>, Diagnostic> {
-    let mut out = Vec::new();
-    let mut path: Vec<QName> = vec![head.clone()];
-    let mut on_path: HashSet<String> = HashSet::new();
-    on_path.insert(head.to_clark());
-    // Iterative depth-first walk so a long chain cannot overflow the stack.
-    struct Frame<'a> {
-        arcs: &'a [&'a Relationship],
-        next: usize,
-        usable: bool,
-    }
-    let mut stack: Vec<Frame<'_>> = Vec::new();
-    let start = domain_members
-        .get(&(elr.to_owned(), head.to_clark()))
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    stack.push(Frame {
-        arcs: start,
-        next: 0,
-        usable: true,
-    });
-    while let Some(frame) = stack.last_mut() {
-        let Some(arc) = frame.arcs.get(frame.next).copied() else {
-            stack.pop();
-            if let Some(popped) = path.pop() {
-                on_path.remove(&popped.to_clark());
-            }
-            continue;
-        };
-        frame.next += 1;
-        let arc_usable = arc.usable.unwrap_or(true);
-        let path_usable = frame.usable && arc_usable;
-        let child = arc.to.clone();
-        let child_key = child.to_clark();
-        if on_path.contains(&child_key) {
-            return Err(diagnostic(
-                rules::DIMENSION_CYCLE,
-                format!("domain-member graph reaches {child_key} twice on one path in ELR {elr}"),
-                arc.span,
-            ));
-        }
-        path.push(child.clone());
-        out.push(DomainMember {
-            concept: child.clone(),
-            depth: path.len() - 1,
-            usable: arc.usable,
-            path_usable,
-            path: path.clone(),
-        });
-        on_path.insert(child_key);
-        let arcs = domain_members
-            .get(&(elr.to_owned(), child.to_clark()))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        stack.push(Frame {
-            arcs,
-            next: 0,
-            usable: path_usable,
-        });
-    }
-    Ok(out)
-}
-
-/// Marks every domain-member node reachable from one domain head.
-fn collect_reachable(
-    head: &QName,
-    elr: &str,
-    domain_members: &BTreeMap<(String, String), Vec<&Relationship>>,
-    reachable: &mut HashSet<(String, String)>,
-) {
-    let mut stack: Vec<QName> = vec![head.clone()];
-    let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(head.to_clark());
-    reachable.insert((elr.to_owned(), head.to_clark()));
-    while let Some(node) = stack.pop() {
-        if let Some(arcs) = domain_members.get(&(elr.to_owned(), node.to_clark())) {
-            for arc in arcs {
-                let key = (elr.to_owned(), arc.to.to_clark());
-                reachable.insert(key);
-                if seen.insert(arc.to.to_clark()) {
-                    stack.push(arc.to.clone());
-                }
-            }
-        }
-    }
 }

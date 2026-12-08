@@ -38,14 +38,21 @@ pub const INVALID_NUMERIC: &str = "xbrl-taxonomy:invalid-numeric";
 /// schema that declared it (unresolved fragment, undiscovered document, or an
 /// ID that is not an element).
 pub const TYPED_DOMAIN_REF_UNRESOLVED: &str = "xbrl-taxonomy:typed-domain-ref-unresolved";
-/// Two different default members (or two `dimension-default` domains) are
-/// declared for one explicit dimension in one extended link role.
+/// Two different default members are declared for one explicit dimension
+/// anywhere in the DTS (Dimensions 1.0 §3.2.4).
 pub const MULTIPLE_DIMENSION_DEFAULT: &str = "xbrl-taxonomy:multiple-dimension-default";
+/// An `all`/`notAll` arc has no `xbrldt:contextElement`, or a value other than
+/// `segment`/`scenario` (Dimensions 1.0 §3.1.2, §3.1.3; errata
+/// `xbrldte:HasHypercubeMissingContextElementAttributeError`).
+pub const HYPERCUBE_MISSING_CONTEXT_ELEMENT: &str =
+    "xbrl-taxonomy:hypercube-missing-context-element";
+/// The default member of an explicit dimension is not in that dimension's
+/// domain tree (Dimensions 1.0 §2.2.1).
+pub const DIMENSION_DEFAULT_NOT_MEMBER: &str = "xbrl-taxonomy:dimension-default-not-member";
 /// A `dimension-default` arc names a typed dimension, or a typed dimension
 /// carries a member tree; typed dimensions cannot have defaults or members.
 pub const DIMENSION_DEFAULT_ON_TYPED: &str = "xbrl-taxonomy:dimension-default-on-typed";
-/// A hypercube-dimension, dimension-domain or domain-member structure contains
-/// a cycle.
+/// A `domain-member` structure contains a cycle (Dimensions 1.0 §3.2.3).
 pub const DIMENSION_CYCLE: &str = "xbrl-taxonomy:dimension-cycle";
 
 /// Every rule id this crate can emit, for exhaustive checks and documentation.
@@ -67,6 +74,8 @@ pub const ALL: &[&str] = &[
     INVALID_NUMERIC,
     TYPED_DOMAIN_REF_UNRESOLVED,
     MULTIPLE_DIMENSION_DEFAULT,
+    HYPERCUBE_MISSING_CONTEXT_ELEMENT,
+    DIMENSION_DEFAULT_NOT_MEMBER,
     DIMENSION_DEFAULT_ON_TYPED,
     DIMENSION_CYCLE,
 ];

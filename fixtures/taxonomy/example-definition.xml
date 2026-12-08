@@ -20,22 +20,23 @@
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#AllRegions" xlink:label="allRegions"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#North" xlink:label="north"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#South" xlink:label="south"/>
-    <!-- Primary item -> hypercube: `all`, default contextElement (scenario),
-         open unless a domain says otherwise. -->
+    <!-- Primary item -> hypercube: `all`, xbrldt:contextElement="scenario"
+         and xbrldt:closed="true". The four Dimensions 1.0 arc attributes are
+         global xbrldt attributes, written with the xbrldt prefix. -->
     <link:definitionArc xlink:type="arc" xlink:from="productRevenue" xlink:to="hcProduct"
-        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1" closed="true"/>
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1" xbrldt:closed="true" xbrldt:contextElement="scenario"/>
     <!-- Primary item -> hypercube: `notAll` (primary item is the arc target),
          segment context. -->
     <link:definitionArc xlink:type="arc" xlink:from="hcSegment" xlink:to="segmentRevenue"
-        xlink:arcrole="http://xbrl.org/int/dim/arcrole/notAll" order="1" contextElement="segment"/>
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/notAll" order="1" xbrldt:contextElement="segment"/>
     <!-- Hypercube -> dimensions. RegionDimension is usable=false. -->
     <link:definitionArc xlink:type="arc" xlink:from="hcProduct" xlink:to="productDim"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
     <link:definitionArc xlink:type="arc" xlink:from="hcProduct" xlink:to="periodDim"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="2"/>
     <link:definitionArc xlink:type="arc" xlink:from="hcSegment" xlink:to="regionDim"
-        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1" usable="false"
-        targetRole="http://example.com/role/region-domain"/>
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1" xbrldt:usable="false"
+        xbrldt:targetRole="http://example.com/role/region-domain"/>
     <!-- Explicit dimension -> domain. -->
     <link:definitionArc xlink:type="arc" xlink:from="productDim" xlink:to="allProducts"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="1"/>
@@ -46,12 +47,13 @@
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
     <!-- Domain member tree. Widgets is marked usable=false. -->
     <link:definitionArc xlink:type="arc" xlink:from="allProducts" xlink:to="widgets"
-        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1" usable="false"/>
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1" xbrldt:usable="false"/>
     <link:definitionArc xlink:type="arc" xlink:from="allProducts" xlink:to="gadgets"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="2"/>
   </link:definitionLink>
-  <!-- RegionDimension's targetRole: its domain-member arcs live in a separate
-       extended link (Dimensions 1.0 §2.1.4). -->
+  <!-- RegionDimension's xbrldt:targetRole: the dimension-domain arc lives in
+       the revenue network, its domain-member arcs in a separate extended link
+       (Dimensions 1.0 §2.1.4). -->
   <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/region-domain">
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#AllRegions" xlink:label="allRegions"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#North" xlink:label="north"/>
@@ -60,5 +62,15 @@
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1"/>
     <link:definitionArc xlink:type="arc" xlink:from="allRegions" xlink:to="south"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="2"/>
+  </link:definitionLink>
+  <!-- A default belongs to the dimension, not to the hypercube use that reaches
+       it: RegionDimension's default member is declared in its own extended
+       link (Dimensions 1.0 §3.2.4) and is still attached to the use in
+       `revenue`. -->
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/region-default">
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#RegionDimension" xlink:label="regionDim"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#North" xlink:label="north"/>
+    <link:definitionArc xlink:type="arc" xlink:from="regionDim" xlink:to="north"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
   </link:definitionLink>
 </link:linkbase>

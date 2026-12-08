@@ -23,6 +23,7 @@
 //! third-party corpus is vendored or claimed as passed.
 
 pub mod dimensions;
+mod dimensions_build;
 pub mod dts;
 pub mod model;
 pub mod rules;
