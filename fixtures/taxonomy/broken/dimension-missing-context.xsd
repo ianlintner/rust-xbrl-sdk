@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: an `all` arc without xbrldt:contextElement (Dimensions 1.0
+     §3.1.2; the attribute is mandatory on all/notAll arcs). -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/dimensions/broken"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="dimension-missing-context.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Item" id="Item" type="xs:decimal" substitutionGroup="xbrli:item" abstract="false" nillable="true" xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="Hypercube" id="Hypercube" type="xs:string" abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="Dim" id="Dim" type="xs:string" abstract="true" substitutionGroup="xbrldt:dimensionItem"/>
+  <xs:element name="DomainA" id="DomainA" type="xs:string" abstract="true"/>
+</xs:schema>

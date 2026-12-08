@@ -38,4 +38,5 @@
   <xs:element name="AllRegions" id="AllRegions" type="xs:string" abstract="true"/>
   <xs:element name="North" id="North" type="xs:string" abstract="false"/>
   <xs:element name="South" id="South" type="xs:string" abstract="false"/>
+  <xs:element name="East" id="East" type="xs:string" abstract="false"/>
 </xs:schema>

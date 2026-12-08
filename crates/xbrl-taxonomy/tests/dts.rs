@@ -421,6 +421,11 @@ fn a_long_chain_does_not_overflow_the_stack() {
 fn dimension_substitution_groups_are_recognised() {
     let dts = dimensions_dts();
     let model = dts.dimensions();
+    assert_eq!(
+        model.typed_domain_ref(&dim("PeriodDimension")),
+        Some(&dim("PeriodDomain")),
+        "a typedDomainRef is exposed whether or not a hypercube uses it"
+    );
     assert!(model.is_hypercube(&dim("RevenueByProduct")));
     assert!(model.is_hypercube(&dim("RevenueBySegment")));
     assert!(model.is_dimension(&dim("ProductDimension")));
@@ -441,7 +446,7 @@ fn definition_arcs_are_retained_as_definition_relationships() {
         .iter()
         .filter(|r| r.kind == LinkbaseKind::Definition)
         .collect();
-    assert_eq!(definition.len(), 13, "{definition:#?}");
+    assert_eq!(definition.len(), 14, "{definition:#?}");
     // Definition arcs never enter the presentation/calculation graphs; the
     // dimensional model, not a graph walk, is how they are consumed.
     assert!(dts.presentation_roots().is_empty());
@@ -536,7 +541,11 @@ fn explicit_dimension_walks_domain_members_with_usable_and_default() {
         .collect();
     assert_eq!(
         members,
-        vec![("Widgets", 1, false), ("Gadgets", 1, true)],
+        vec![
+            ("Widgets", 1, false),
+            ("Gadgets", 1, true),
+            ("East", 2, false)
+        ],
         "{:#?}",
         domain.members
     );
@@ -545,6 +554,12 @@ fn explicit_dimension_walks_domain_members_with_usable_and_default() {
     assert_eq!(
         domain.members[1].path,
         vec![dim("AllProducts"), dim("Gadgets")]
+    );
+    assert_eq!(domain.members[2].usable, Some(false));
+    assert_eq!(
+        domain.members[2].path,
+        vec![dim("AllProducts"), dim("Gadgets"), dim("East")],
+        "usable=false on the nested arc is honoured"
     );
 }
 
@@ -637,4 +652,102 @@ fn non_xdt_definition_arcroles_are_unsupported() {
     let error = load_subdir("broken", "dimension-unsupported-arcrole.xsd")
         .expect_err("essence-alias is not an XDT arcrole");
     assert_eq!(error.rule().as_str(), rules::UNSUPPORTED);
+}
+
+#[test]
+fn xbrldt_arc_attributes_are_read_by_namespace() {
+    // Dimensions 1.0 defines closed, contextElement, usable and targetRole as
+    // global xbrldt attributes. The fixture writes them with the xbrldt prefix;
+    // an unprefixed attribute with the same name must be ignored.
+    let dts = dimensions_dts();
+    let product = dts
+        .relationships()
+        .iter()
+        .find(|r| {
+            r.arcrole == "http://xbrl.org/int/dim/arcrole/all"
+                && r.from == dim("ProductRevenue")
+        })
+        .expect("the all arc");
+    assert_eq!(product.context_element.as_deref(), Some("scenario"));
+    assert_eq!(product.closed, Some(true));
+    let region = dts
+        .relationships()
+        .iter()
+        .find(|r| {
+            r.arcrole == "http://xbrl.org/int/dim/arcrole/hypercube-dimension"
+                && r.to == dim("RegionDimension")
+        })
+        .expect("the region hypercube-dimension arc");
+    assert_eq!(region.usable, Some(false));
+    assert_eq!(
+        region.target_role.as_deref(),
+        Some("http://example.com/role/region-domain")
+    );
+}
+
+#[test]
+fn nested_domain_members_inherit_usable_false() {
+    let dts = dimensions_dts();
+    let product = &dts.dimensions().hypercubes_of(&dim("ProductRevenue"))[0].dimensions[0];
+    let east = product.domains[0]
+        .members
+        .iter()
+        .find(|member| member.concept == dim("East"))
+        .expect("East is nested under Gadgets");
+    assert_eq!(east.usable, Some(false));
+    assert!(!east.is_usable());
+}
+
+#[test]
+fn default_declared_in_a_separate_elr_belongs_to_the_dimension() {
+    let dts = dimensions_dts();
+    let segment = &dts.dimensions().hypercubes_of(&dim("SegmentRevenue"))[0];
+    let region = &segment.dimensions[0];
+    let default = region.default.as_ref().expect("RegionDimension default");
+    assert_eq!(default.member, dim("North"));
+    assert_eq!(default.elr, "http://example.com/role/region-default");
+    // The default does not add a domain: it is the target of the arc.
+    assert_eq!(region.domains.len(), 1);
+    assert_eq!(region.domains[0].head, dim("AllRegions"));
+}
+
+#[test]
+fn missing_or_invalid_context_element_is_rejected() {
+    for entry in ["dimension-missing-context.xsd"] {
+        let error = load_subdir("broken", entry).expect_err(entry);
+        assert_eq!(
+            error.rule().as_str(),
+            rules::HYPERCUBE_MISSING_CONTEXT_ELEMENT,
+            "{entry}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn default_member_outside_the_domain_is_rejected() {
+    let error = load_subdir("broken", "dimension-default-not-member.xsd")
+        .expect_err("MemberA is not in DomainA");
+    assert_eq!(error.rule().as_str(), rules::DIMENSION_DEFAULT_NOT_MEMBER);
+}
+
+#[test]
+fn hypercube_endpoint_must_be_a_hypercube_item() {
+    let error = load_subdir("broken", "dimension-not-a-hypercube.xsd")
+        .expect_err("NotAHypercube is not a hypercubeItem");
+    assert_eq!(error.rule().as_str(), rules::INVALID_STRUCTURE);
+}
+
+#[test]
+fn every_typed_dimension_rule_is_registered() {
+    let all: Vec<&str> = rules::ALL.to_vec();
+    for rule in [
+        rules::HYPERCUBE_MISSING_CONTEXT_ELEMENT,
+        rules::DIMENSION_DEFAULT_NOT_MEMBER,
+        rules::MULTIPLE_DIMENSION_DEFAULT,
+        rules::DIMENSION_DEFAULT_ON_TYPED,
+        rules::DIMENSION_CYCLE,
+        rules::TYPED_DOMAIN_REF_UNRESOLVED,
+    ] {
+        assert!(all.contains(&rule), "{rule} is not registered");
+    }
 }

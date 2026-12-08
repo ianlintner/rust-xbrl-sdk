@@ -17,6 +17,7 @@
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#AllProducts" xlink:label="allProducts"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#Widgets" xlink:label="widgets"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#Gadgets" xlink:label="gadgets"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#East" xlink:label="east"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#AllRegions" xlink:label="allRegions"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#North" xlink:label="north"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#South" xlink:label="south"/>
@@ -45,11 +46,14 @@
     <!-- Default member of the explicit ProductDimension. -->
     <link:definitionArc xlink:type="arc" xlink:from="productDim" xlink:to="allProducts"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
-    <!-- Domain member tree. Widgets is marked usable=false. -->
+    <!-- Domain member tree: Widgets is marked usable=false; Gadgets is the
+         nested parent of East, so usable=false propagates down the path. -->
     <link:definitionArc xlink:type="arc" xlink:from="allProducts" xlink:to="widgets"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1" xbrldt:usable="false"/>
     <link:definitionArc xlink:type="arc" xlink:from="allProducts" xlink:to="gadgets"
         xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="2"/>
+    <link:definitionArc xlink:type="arc" xlink:from="gadgets" xlink:to="east"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1" xbrldt:usable="false"/>
   </link:definitionLink>
   <!-- RegionDimension's xbrldt:targetRole: the dimension-domain arc lives in
        the revenue network, its domain-member arcs in a separate extended link

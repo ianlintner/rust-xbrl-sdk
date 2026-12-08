@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: the target of an `all` arc, NotAHypercube, does not
+     substitute for xbrldt:hypercubeItem (Dimensions 1.0 §3.1.2). -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink"
+               xmlns:xbrldt="http://xbrl.org/2005/xbrldt">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/broken">
+    <link:loc xlink:type="locator" xlink:href="dimension-not-a-hypercube.xsd#Item" xlink:label="item"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-not-a-hypercube.xsd#NotAHypercube" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-not-a-hypercube.xsd#Dim" xlink:label="dim"/>
+    <link:loc xlink:type="locator" xlink:href="dimension-not-a-hypercube.xsd#DomainA" xlink:label="domainA"/>
+    <link:definitionArc xlink:type="arc" xlink:from="item" xlink:to="hc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1" xbrldt:contextElement="scenario"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="dim" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+  </link:definitionLink>
+</link:linkbase>
