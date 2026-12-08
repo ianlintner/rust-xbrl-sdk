@@ -49,11 +49,6 @@ pub const DIMENSION_DEFAULT: &str = "http://xbrl.org/int/dim/arcrole/dimension-d
 
 /// The `all`/`notAll` arcroles.
 pub const PRIMARY_HYPERCUBE_ARCROLES: &[&str] = &[ALL, NOT_ALL];
-/// The arcroles whose source is a dimension and whose target is a domain.
-pub const DIMENSION_DOMAIN_ARCROLES: &[&str] = &[DIMENSION_DOMAIN, DIMENSION_DEFAULT];
-/// The arcroles that walk one domain's member tree.
-pub const DOMAIN_MEMBER_ARCROLES: &[&str] = &[DOMAIN_MEMBER, DIMENSION_DEFAULT];
-
 /// Every arcrole this module interprets.
 pub const ALL_ARCROLES: &[&str] = &[
     ALL,
@@ -70,9 +65,6 @@ pub fn is_dimensional_arcrole(arcrole: &str) -> bool {
     ALL_ARCROLES.contains(&arcrole)
 }
 
-/// The scope of one default member, when several `dimension-default` arcs
-/// disagree: index of the default arc in [`crate::dts::Dts::relationships`].
-pub type DefaultArcIndex = usize;
 /// What a concept declares itself to be through its substitution group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DimensionalRole {
@@ -280,50 +272,6 @@ pub struct Hypercube {
     pub use_: HypercubeUse,
     /// Dimensions of the hypercube, in `hypercube-dimension` arc order.
     pub dimensions: Vec<Dimension>,
-}
-
-/// How a concept relates to an `xbrldt:typedDomainRef` declaration.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TypedDomainDeclaration {
-    /// A typed dimension naming its domain element.
-    Typed {
-        /// Dimension concept.
-        dimension: QName,
-        /// Element named by `xbrldt:typedDomainRef`.
-        typed_domain_ref: QName,
-    },
-    /// An `xbrldt:typedDomainRef` on a concept that is not an
-    /// `xbrldt:dimensionItem`.
-    Misplaced {
-        /// The offending concept.
-        concept: QName,
-        /// Element named by `xbrldt:typedDomainRef`.
-        typed_domain_ref: QName,
-    },
-}
-
-impl TypedDomainDeclaration {
-    /// The dimension (or misplaced concept) that carries the declaration.
-    #[must_use]
-    pub fn concept(&self) -> &QName {
-        match self {
-            Self::Typed { dimension, .. } => dimension,
-            Self::Misplaced { concept, .. } => concept,
-        }
-    }
-
-    /// The element named by `xbrldt:typedDomainRef`.
-    #[must_use]
-    pub fn typed_domain_ref(&self) -> &QName {
-        match self {
-            Self::Typed {
-                typed_domain_ref, ..
-            }
-            | Self::Misplaced {
-                typed_domain_ref, ..
-            } => typed_domain_ref,
-        }
-    }
 }
 
 /// The discovered dimensional model. Queries never parse or read files.

@@ -456,8 +456,8 @@ fn definition_arcs_are_retained_as_definition_relationships() {
             .iter()
             .map(|root| root.edge().kind)
             .collect::<Vec<_>>(),
-        vec![LinkbaseKind::Definition; 2],
-        "definition roots: the product and segment hypercubes, one per extended link"
+        vec![LinkbaseKind::Definition; 3],
+        "definition roots: the product, segment and region networks, one per extended link"
     );
 }
 
@@ -569,15 +569,21 @@ fn target_role_reads_members_from_another_extended_link() {
     let hypercubes = dts.dimensions().hypercubes_of(&dim("SegmentRevenue"));
     let region = &hypercubes[0].dimensions[0];
     assert_eq!(region.concept, dim("RegionDimension"));
-    assert_eq!(region.elr, "http://example.com/role/revenue");
+    // The notAll arc's targetRole moves the hypercube-dimension arcs out of
+    // `revenue` into `segment-hypercube`.
+    assert_eq!(region.elr, "http://example.com/role/segment-hypercube");
     assert_eq!(
         region.target_role.as_deref(),
         Some("http://example.com/role/region-domain")
     );
     assert!(!region.is_usable(), "usable=\"false\" is honoured");
     assert_eq!(region.usable, Some(false));
+    // The hypercube-dimension arc's targetRole moves the dimension-domain
+    // lookup out of `segment-hypercube` into `region-domain`, where the head
+    // and its members are declared.
     assert_eq!(region.domains.len(), 1);
     let domain = &region.domains[0];
+    assert_eq!(domain.head, dim("AllRegions"));
     assert_eq!(domain.target_role, "http://example.com/role/region-domain");
     assert_eq!(
         region.default_member(),
@@ -652,6 +658,25 @@ fn non_xdt_definition_arcroles_are_unsupported() {
     let error = load_subdir("broken", "dimension-unsupported-arcrole.xsd")
         .expect_err("essence-alias is not an XDT arcrole");
     assert_eq!(error.rule().as_str(), rules::UNSUPPORTED);
+}
+
+#[test]
+fn hypercube_dimension_target_role_moves_the_dimension_domain_lookup() {
+    // The dimension-domain arc sits in the hypercube-dimension arc's own
+    // extended link while its targetRole names another role: Dimensions 1.0
+    // §2.1.4 looks the domain up in the target role, so the arc is orphaned.
+    let error = load_subdir("broken", "dimension-domain-in-source-elr.xsd")
+        .expect_err("a dimension-domain arc outside the targetRole network is orphaned");
+    assert_eq!(error.rule().as_str(), rules::UNSUPPORTED, "{error:?}");
+}
+
+#[test]
+fn target_role_on_a_domain_member_arc_is_unsupported() {
+    // A `targetRole` below a domain member redirects the member tree's lower
+    // levels; this loader does not follow it, so it must fail closed.
+    let error = load_subdir("broken", "dimension-domain-member-target-role.xsd")
+        .expect_err("targetRole on a domain-member arc is unsupported");
+    assert_eq!(error.rule().as_str(), rules::UNSUPPORTED, "{error:?}");
 }
 
 #[test]
