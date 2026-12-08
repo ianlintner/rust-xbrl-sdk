@@ -17,9 +17,10 @@
 //!   `domain-member` arcs below the domain head.
 //!
 //! This module implements all three. Definition arcs that cannot be attached
-//! to the model — a `targetRole` on a `domain-member` arc, a `dimension-default`
-//! outside the conforming networks, or a definition arc with a non-XDT arcrole
-//! — fail closed with [`crate::rules::UNSUPPORTED`] rather than being dropped.
+//! to the model — a `targetRole` on a `domain-member` or `dimension-default`
+//! arc, a `targetRole` naming no definition extended link, or a definition arc
+//! with a non-XDT arcrole — fail closed with [`crate::rules::UNSUPPORTED`]
+//! rather than being dropped.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -51,8 +52,6 @@ struct Network<'a> {
     hypercube_dimension: BTreeMap<String, Vec<(ArcIndex, &'a Relationship)>>,
     /// `dimension-domain` arcs, grouped by dimension concept.
     dimension_domain: BTreeMap<String, Vec<(ArcIndex, &'a Relationship)>>,
-    /// `dimension-default` arcs, grouped by dimension concept.
-    dimension_default: BTreeMap<String, Vec<(ArcIndex, &'a Relationship)>>,
     /// `domain-member` arcs, grouped by domain/member source concept.
     domain_member: BTreeMap<String, Vec<(ArcIndex, &'a Relationship)>>,
 }
@@ -64,7 +63,6 @@ impl<'a> Network<'a> {
             primary: BTreeMap::new(),
             hypercube_dimension: BTreeMap::new(),
             dimension_domain: BTreeMap::new(),
-            dimension_default: BTreeMap::new(),
             domain_member: BTreeMap::new(),
         }
     }
@@ -222,11 +220,6 @@ pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel,
                     DimensionalRole::Dimension,
                     arc,
                 )?;
-                network
-                    .dimension_default
-                    .entry(arc.from.to_clark())
-                    .or_default()
-                    .push((index, arc));
                 defaults
                     .entry(arc.from.to_clark())
                     .or_default()
@@ -263,8 +256,12 @@ pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel,
 
     // 3. Default members belong to the dimension, not to a domain or an ELR:
     // at most one default member per dimension across the whole DTS
-    // (Dimensions 1.0 §3.2.4; errata xbrldte:TooManyDefaultMembersError).
-    // Duplicates naming the same member are still ambiguous and rejected.
+    // (Dimensions 1.0 §3.2.4; errata xbrldte:TooManyDefaultMembersError). The
+    // constraint is on the default *member*, so repeating the same
+    // `dimension-default` arc in several extended link roles — usual in
+    // filer extension taxonomies — is allowed and collapsed here; two different
+    // members are an error. A dangling `targetRole` is rejected: it cannot be
+    // followed and dropping it silently would half-read the construct.
     let mut default_members: BTreeMap<String, DefaultMember> = BTreeMap::new();
     for (dimension, arcs) in &defaults {
         if typed_domain_refs.contains_key(dimension) {
@@ -274,24 +271,40 @@ pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel,
                 arcs[0].1.span.unwrap_or_else(empty_span),
             ));
         }
-        if arcs.len() > 1 {
-            let distinct: HashSet<&QName> = arcs.iter().map(|(_, arc)| &arc.to).collect();
-            let rule = if distinct.len() > 1 {
-                rules::MULTIPLE_DIMENSION_DEFAULT
-            } else {
-                rules::INVALID_STRUCTURE
-            };
+        for (_, arc) in arcs {
+            if let Some(role) = arc.target_role.as_deref() {
+                if role != arc.elr {
+                    return Err(arc_error(
+                        rules::UNSUPPORTED,
+                        format!(
+                            "dimension-default arc from {dimension} uses xbrldt:targetRole \
+                             {role:?}, which is not modelled; the default member is the arc \
+                             target"
+                        ),
+                        arc.span.unwrap_or_else(empty_span),
+                    ));
+                }
+            }
+        }
+        let (_, first) = arcs[0];
+        let mut conflict: Option<&Relationship> = None;
+        for (_, arc) in arcs {
+            if arc.to != first.to {
+                conflict = Some(arc);
+                break;
+            }
+        }
+        if let Some(other) = conflict {
+            let span = other.span.unwrap_or_else(empty_span);
             return Err(arc_error(
-                rule,
+                rules::MULTIPLE_DIMENSION_DEFAULT,
                 format!(
-                    "{dimension} has {} dimension-default arcs in {} extended link role(s)",
-                    arcs.len(),
-                    arcs.iter()
-                        .map(|(_, arc)| arc.elr.as_str())
-                        .collect::<HashSet<_>>()
-                        .len()
+                    "{dimension} has more than one dimension-default member ({} and {}); a \
+                     dimension has at most one default member across the DTS",
+                    first.to.to_clark(),
+                    other.to.to_clark()
                 ),
-                arcs[1].1.span.unwrap_or_else(empty_span),
+                span,
             ));
         }
         let (_, arc) = arcs[0];
@@ -495,19 +508,42 @@ pub(crate) fn build_dimensions(input: &BuildInput<'_>) -> Result<DimensionModel,
             }
         }
     }
-    let mut reachable: HashSet<(String, String, String)> = HashSet::new();
+    // Every (ELR, parent) pair reachable below a walked domain head, plus the
+    // members of every walked path: a `domain-member` arc is modelled when its
+    // parent node is reachable in the arc's own ELR, or when its parent is an
+    // ancestor of a walked path. Children of a walked member declared in a
+    // separate extended link are not part of the domain tree (XBRL 2.1
+    // §3.5.3.9.7.3), but they are attached to a modelled member, so they are
+    // not orphans either.
+    let mut reachable: HashSet<(String, String)> = HashSet::new();
     for hypercube in &hypercubes {
         for dimension in &hypercube.dimensions {
             for domain in &dimension.domains {
                 collect_reachable(&domain.head, &domain.target_role, &networks, &mut reachable);
+                for member in &domain.members {
+                    for pair in member.path.windows(2) {
+                        reachable.insert((domain.target_role.clone(), pair[0].to_clark()));
+                    }
+                    for network in networks.values() {
+                        for (_, arc) in network
+                            .domain_member
+                            .get(&member.concept.to_clark())
+                            .into_iter()
+                            .flatten()
+                        {
+                            reachable.insert((arc.elr.clone(), arc.from.to_clark()));
+                        }
+                    }
+                }
             }
         }
     }
     for network in networks.values() {
         for arcs in network.domain_member.values() {
             for (_, arc) in arcs {
-                let key = (arc.elr.clone(), arc.from.to_clark(), arc.to.to_clark());
-                if !reachable.contains(&key) {
+                let elr = arc.elr.clone();
+                let from = arc.from.to_clark();
+                if !reachable.contains(&(elr, from)) {
                     return Err(arc_error(
                         rules::UNSUPPORTED,
                         format!(
@@ -752,17 +788,28 @@ fn resolve_dimension(
         });
     }
     // The `hypercube-dimension` `targetRole` moves the dimension-domain lookup
-    // into the named network; an absent or dangling role keeps it in the arc's
-    // own extended link (and a dangling role leaves no domain heads).
+    // into the named network; an absent role keeps it in the arc's own extended
+    // link. A role naming no definition extended link is rejected — the arcs it
+    // should have redirected to cannot be read, and treating the dimension as
+    // domain-less would half-read the DTS (the all/notAll case fails closed too).
     let domain_role = arc.target_role.as_deref().unwrap_or(arc.elr.as_str());
+    let domain_network = networks.get(domain_role).ok_or_else(|| {
+        arc_error(
+            rules::UNSUPPORTED,
+            format!(
+                "xbrldt:targetRole {domain_role:?} of a hypercube-dimension arc has no \
+                 definition extended link in this DTS"
+            ),
+            arc.span.unwrap_or_else(empty_span),
+        )
+    })?;
     let mut domains: Vec<Domain> = Vec::new();
-    for (_, head_arc) in networks.get(domain_role).into_iter().flat_map(|network| {
-        network
-            .dimension_domain
-            .get(&concept_key)
-            .into_iter()
-            .flatten()
-    }) {
+    for (_, head_arc) in domain_network
+        .dimension_domain
+        .get(&concept_key)
+        .into_iter()
+        .flatten()
+    {
         let member_role = head_arc
             .target_role
             .clone()
@@ -869,30 +916,34 @@ fn walk_domain(
     Ok(out)
 }
 
-/// Marks every domain-member arc reachable from one domain head.
+/// Marks every domain-member arc reachable from one domain head as
+/// `(ELR, parent)` in `reachable`. A node reached twice from different parents
+/// is legal and appears under both; the current-path check keeps the walk
+/// finite on a cycle (the cycle itself is reported by the domain walk).
 fn collect_reachable(
     head: &QName,
     elr: &str,
     networks: &BTreeMap<String, Network<'_>>,
-    reachable: &mut HashSet<(String, String, String)>,
+    reachable: &mut HashSet<(String, String)>,
 ) {
     let Some(network) = networks.get(elr) else {
         return;
     };
-    let mut stack: Vec<QName> = vec![head.clone()];
-    let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(head.to_clark());
-    while let Some(node) = stack.pop() {
+    let mut stack: Vec<(QName, Vec<QName>)> = vec![(head.clone(), vec![head.clone()])];
+    while let Some((node, trail)) = stack.pop() {
         for (_, arc) in network
             .domain_member
             .get(&node.to_clark())
             .into_iter()
             .flatten()
         {
-            reachable.insert((elr.to_owned(), arc.from.to_clark(), arc.to.to_clark()));
-            if seen.insert(arc.to.to_clark()) {
-                stack.push(arc.to.clone());
+            reachable.insert((elr.to_owned(), arc.from.to_clark()));
+            if trail.contains(&arc.to) {
+                continue;
             }
+            let mut below = trail.clone();
+            below.push(arc.to.clone());
+            stack.push((arc.to.clone(), below));
         }
     }
 }

@@ -761,6 +761,52 @@ fn hypercube_endpoint_must_be_a_hypercube_item() {
 }
 
 #[test]
+fn default_repeated_in_several_elrs_is_collapsed() {
+    // Dimensions 1.0 limits the default *member* per dimension, not the number
+    // of arcs: extension taxonomies repeat the same default arc in each
+    // statement ELR. The duplicate must be accepted and collapse to one
+    // default. `domain-member` children of the default member declared in a
+    // separate extended link are not part of the domain tree (XBRL 2.1
+    // §3.5.3.9.7.3) but must not be reported as orphaned either.
+    let dts = load_subdir(".", "example-repeated-default.xsd").expect("repeated-default DTS");
+    let item = QName::new(None, "http://example.com/dimensions/repeated", "Item").expect("qname");
+    let hypercubes = dts.dimensions().hypercubes_of(&item);
+    assert_eq!(hypercubes.len(), 1);
+    let region = &hypercubes[0].dimensions[0];
+    let default = region.default.as_ref().expect("RegionDimension default");
+    let all_regions =
+        QName::new(None, "http://example.com/dimensions/repeated", "AllRegions").expect("qname");
+    assert_eq!(default.member, all_regions);
+    assert_eq!(
+        region.domains.len(),
+        1,
+        "a default is never a second domain"
+    );
+    assert_eq!(region.domains[0].head, all_regions);
+    let names: Vec<&str> = region.domains[0]
+        .members
+        .iter()
+        .map(|member| member.concept.local_name())
+        .collect();
+    assert_eq!(names, vec!["North", "South"]);
+    assert!(
+        region.domains[0]
+            .members
+            .iter()
+            .all(|member| member.is_usable())
+    );
+}
+
+#[test]
+fn dangling_hypercube_dimension_target_role_is_rejected() {
+    // A `targetRole` naming no definition extended link cannot be followed;
+    // the dimension must not silently come out with zero domains.
+    let error = load_subdir("broken", "dimension-dangling-target-role.xsd")
+        .expect_err("a dangling targetRole is unsupported");
+    assert_eq!(error.rule().as_str(), rules::UNSUPPORTED, "{error:?}");
+}
+
+#[test]
 fn every_typed_dimension_rule_is_registered() {
     let all: Vec<&str> = rules::ALL.to_vec();
     for rule in [

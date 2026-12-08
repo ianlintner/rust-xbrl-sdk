@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored negative fixture: the hypercube-dimension arc's xbrldt:targetRole
+     names an extended link role that no definition extended link uses, so the
+     dimension-domain arcs it should redirect to cannot be read. The loader
+     fails closed instead of reporting a dimension with no domains. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/dimensions/broken"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="dimension-dangling-target-role.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Item" id="Item" type="xs:decimal" substitutionGroup="xbrli:item" abstract="false" nillable="true" xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="Hypercube" id="Hypercube" type="xs:string" abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="Dim" id="Dim" type="xs:string" abstract="true" substitutionGroup="xbrldt:dimensionItem"/>
+  <xs:element name="Domain" id="Domain" type="xs:string" abstract="true"/>
+  <xs:element name="Member" id="Member" type="xs:string" abstract="true"/>
+</xs:schema>

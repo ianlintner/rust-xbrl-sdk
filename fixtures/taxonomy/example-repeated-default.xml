@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored positive fixture (see example-repeated-default.xsd for the
+     provenance note): the same dimension-default arc from RegionDimension to
+     AllRegions appears in three extended link roles, and RegionDimension's
+     domain-member arcs live in a fourth. The model must collapse the repeated
+     arcs into one default and walk the members declared elsewhere. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink"
+               xmlns:xbrldt="http://xbrl.org/2005/xbrldt">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/statement-a">
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#Item" xlink:label="item"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#Hypercube" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#RegionDimension" xlink:label="regionDim"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#AllRegions" xlink:label="allRegions"/>
+    <link:definitionArc xlink:type="arc" xlink:from="item" xlink:to="hc"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1" xbrldt:contextElement="scenario" xbrldt:closed="true"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="regionDim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1" xbrldt:targetRole="http://example.com/role/domain-tree"/>
+    <link:definitionArc xlink:type="arc" xlink:from="regionDim" xlink:to="allRegions"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
+  </link:definitionLink>
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/statement-b">
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#RegionDimension" xlink:label="regionDim"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#AllRegions" xlink:label="allRegions"/>
+    <link:definitionArc xlink:type="arc" xlink:from="regionDim" xlink:to="allRegions"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
+  </link:definitionLink>
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/statement-c">
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#RegionDimension" xlink:label="regionDim"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#AllRegions" xlink:label="allRegions"/>
+    <link:definitionArc xlink:type="arc" xlink:from="regionDim" xlink:to="allRegions"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" order="1"/>
+  </link:definitionLink>
+  <!-- The hypercube-dimension arc redirects its dimension-domain lookup here. -->
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/domain-tree">
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#RegionDimension" xlink:label="regionDim"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#AllRegions" xlink:label="allRegions"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#North" xlink:label="north"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#South" xlink:label="south"/>
+    <link:definitionArc xlink:type="arc" xlink:from="regionDim" xlink:to="allRegions"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="allRegions" xlink:to="north"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="allRegions" xlink:to="south"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="2"/>
+  </link:definitionLink>
+  <!-- The default member North has a child in a separate extended link. -->
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/north-detail">
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#North" xlink:label="north"/>
+    <link:loc xlink:type="locator" xlink:href="example-repeated-default.xsd#NorthEast" xlink:label="northEast"/>
+    <link:definitionArc xlink:type="arc" xlink:from="north" xlink:to="northEast"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1"/>
+  </link:definitionLink>
+</link:linkbase>

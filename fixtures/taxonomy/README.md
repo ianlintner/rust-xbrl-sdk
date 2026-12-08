@@ -41,6 +41,8 @@ its own authored provenance comment.
 | `broken/dimension-unsupported-arcrole.*` | A definition arcrole that is not a Dimensions 1.0 arcrole (`essence-alias`) is `UNSUPPORTED`, never dropped. |
 | `broken/dimension-domain-member-target-role.*` | `xbrldt:targetRole` on a `domain-member` arc: the redirect is not modelled, so it is `xbrl-taxonomy:unsupported` rather than ignored. |
 | `broken/dimension-domain-in-source-elr.*` | A `dimension-domain` arc left in the `hypercube-dimension` arc's own extended link while its `xbrldt:targetRole` names another role: the domain lookup follows the target role (Dimensions 1.0 §2.1.4), so the arc is orphaned and `xbrl-taxonomy:unsupported`. |
+| `example-repeated-default.xsd`, `example-repeated-default.xml` | XBRL Dimensions 1.0 §3.2.4 (authored): the same `dimension-default` arc from one explicit dimension to one member is repeated in three extended link roles and collapses to a single default; a `domain-member` child of the default member declared in a separate extended link is not orphaned (XBRL 2.1 §3.5.3.9.7.3) but is not part of the domain tree either. |
+| `broken/dimension-dangling-target-role.*` | The `hypercube-dimension` arc's `xbrldt:targetRole` names an extended link role no definition link uses: the redirected lookup cannot be followed, so it fails closed with `xbrl-taxonomy:unsupported` instead of reporting a domain-less dimension (Dimensions 1.0 §2.1.4). |
 
 Relationship equivalence and priority-based arc override are not implemented;
 non-default priority and `use="prohibited"` fail closed with `UNSUPPORTED`
