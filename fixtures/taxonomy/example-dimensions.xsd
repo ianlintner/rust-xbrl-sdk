@@ -20,6 +20,16 @@
   <xs:element name="SegmentRevenue" id="SegmentRevenue" type="xs:decimal"
               substitutionGroup="xbrli:item" abstract="false" nillable="true"
               xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="SegmentProductRevenue" id="SegmentProductRevenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="ClosedSegmentProductRevenue" id="ClosedSegmentProductRevenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="RevenueByOpenProduct" id="RevenueByOpenProduct" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="RevenueByClosedProduct" id="RevenueByClosedProduct" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
   <xs:element name="RevenueByProduct" id="RevenueByProduct" type="xs:string"
               abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
   <xs:element name="RevenueBySegment" id="RevenueBySegment" type="xs:string"

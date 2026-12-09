@@ -32,7 +32,12 @@ of its aspect key, so facts that differ only by dimension are not duplicates.
 The key uses expanded names and typed-member values, never source spans,
 prefix spellings or raw extension nodes (XBRL 2.1 §4.6, Dimensions 1.0 §4).
 A default member is treated as the dimension's value when it is not stated
-(§2.2.1); stating it is an error.
+(§2.2.1 / §2.7 / §3.1.4.1); stating it is an error. The default is applied to
+both `all` completeness and `notAll` matching. An open negative hypercube still
+matches a context that carries undeclared dimensions; a closed one does not,
+and no closed violation is charged to a fact for a negative use.
+See XBRL International WGN, "Technical Considerations for the use of XBRL
+Dimensions 1.0" (2015-03-25) §§3.1, 3.3, 5.
 
 | Rule | Clause | Positive fixture | Negative fixture |
 |---|---|---|---|
@@ -40,7 +45,7 @@ A default member is treated as the dimension's value when it is not stated
 | `xbrl-validate:dimension-member-invalid` | Dimensions 1.0 §2.1.1, §2.1.4 | `fixtures/instance/dimensional-valid.xml` | `fixtures/instance/dimensional-invalid-member.xml`, `dimensions.rs::unusable_domain_member_is_reported`, `dimensions.rs::a_usable_false_dimension_is_rejected_even_when_in_its_domain` |
 | `xbrl-validate:dimension-typed-member-invalid` | Dimensions 1.0 §2.1.2 | `fixtures/instance/dimensional-valid.xml` | `fixtures/instance/dimensional-invalid-typed.xml`, `dimensions.rs::typed_member_of_the_wrong_element_is_reported` |
 | `xbrl-validate:dimension-default-stated` | Dimensions 1.0 §2.2.1 | `fixtures/instance/dimensional-valid.xml`, `dimensions.rs::unstated_default_member_is_a_valid_combination` | `fixtures/instance/dimensional-invalid-default.xml`, `dimensions.rs::stating_the_default_member_is_reported` |
-| `xbrl-validate:dimension-hypercube-invalid` | Dimensions 1.0 §2.3.1, §3.1.2 | `dimensions.rs::notall_hypercube_accepts_a_context_outside_its_combination` | `fixtures/instance/dimensional-invalid-hypercube.xml`, `dimensions.rs::closed_hypercube_prohibits_dimensions_it_does_not_declare`, `dimensions.rs::member_outside_the_hypercube_context_element_is_reported`, `dimensions.rs::a_usable_false_notall_dimension_makes_every_fact_invalid`, `dimensions.rs::notall_hypercube_rejects_a_context_matching_its_combination` |
+| `xbrl-validate:dimension-hypercube-invalid` | Dimensions 1.0 §2.3.1, §3.1.2 | `dimensions.rs::notall_hypercube_accepts_a_context_outside_its_combination`, `dimensions.rs::unstated_default_member_is_a_valid_combination`, `dimensions.rs::notall_closed_hypercube_does_not_match_with_an_extra_dimension` | `fixtures/instance/dimensional-invalid-hypercube.xml`, `dimensions.rs::closed_hypercube_prohibits_dimensions_it_does_not_declare`, `dimensions.rs::member_outside_the_hypercube_context_element_is_reported`, `dimensions.rs::a_usable_false_notall_dimension_makes_every_fact_invalid`, `dimensions.rs::notall_hypercube_rejects_a_context_matching_its_combination`, `dimensions.rs::notall_open_hypercube_matches_an_unstated_default_member`, `dimensions.rs::notall_open_hypercube_still_matches_with_an_extra_dimension`, `dimensions.rs::notall_closed_hypercube_matches_its_exact_combination` |
 
 Fail-closed limits: a dimension or member the extension DTS does not declare
 may belong to a base taxonomy that is never loaded, and the content of a typed
@@ -67,6 +72,12 @@ and period/extension aspects by normalized lexical keys (not full s-equality).
   <https://www.xbrl.org/2003/XBRL_2_1_Recommendation_20031231.pdf>
 - XML Schema 1.0 Part 2 (Datatypes), 2nd edition, §3.2.3 (`xsd:decimal`) and
   §3.2.4 (`xsd:integer`). <https://www.w3.org/TR/xmlschema-2/>
+- XBRL Dimensions 1.0 Recommendation, 2012-01-25, §2.3.1, §2.7, §3.1.4.1 and
+  §3.1.2. <https://www.xbrl.org/specification/dimensions/rec-2012-01-25/>
+- XBRL International WGN, "Technical Considerations for the use of XBRL
+  Dimensions 1.0", 2015-03-25, §§3.1, 3.3 and 5 (open/closed negative hypercubes
+  and global defaults).
+  <https://www.xbrl.org/WGN/dimensions-use/WGN-2015-03-25/dimensions-use-WGN-2015-03-25.html>
 
 Arithmetic uses an in-crate `i128` fixed-point decimal with up to 18 fractional
 digits; no floating-point comparison is used in the validator. Values outside

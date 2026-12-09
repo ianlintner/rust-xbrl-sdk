@@ -274,9 +274,10 @@ fn closed_hypercube_prohibits_dimensions_it_does_not_declare() {
 
 #[test]
 fn member_outside_the_hypercube_context_element_is_reported() {
-    // §2.1.3: ProductRevenue's all use declares contextElement="scenario".
-    // Members stated only in the segment are therefore not covered, so the
-    // hypercube's dimensions are reported missing from its scenario.
+    // c1 states both members in segment, so the all use's scenario has no
+    // typed PeriodDimension value (no default exists for a typed dimension).
+    // c2 states it in scenario and leaves ProductDimension to its default,
+    // so only one hypercube finding is expected.
     let dts = dimensions_dts();
     let c1 = context(
         "c1",
@@ -316,7 +317,12 @@ fn member_outside_the_hypercube_context_element_is_reported() {
         "{:?}",
         report.findings()
     );
-    assert_eq!(context_element.len(), 2, "{:?}", report.findings());
+    assert_eq!(context_element.len(), 1, "{:?}", report.findings());
+    assert!(
+        context_element[0].contains("PeriodDimension"),
+        "{:?}",
+        context_element
+    );
 }
 
 #[test]
@@ -414,6 +420,105 @@ fn a_usable_false_dimension_is_rejected_even_when_in_its_domain() {
         report.findings()[0].message().contains("usable"),
         "{}",
         report.findings()[0]
+    );
+}
+
+// --- Default members in hypercube matching (§2.7, §3.1.4.1) --------------
+
+#[test]
+fn notall_open_hypercube_matches_an_unstated_default_member() {
+    // §3.1.4.1: a dimension not reported takes its default member. The open
+    // negative hypercube prohibits ProductDimension=AllProducts, so a context
+    // that states no product member must make the fact invalid.
+    let dts = dimensions_dts();
+    let ctx = context("c", "", "");
+    let xml = wrap(
+        &ctx,
+        r#"<ex:SegmentProductRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:dimension-hypercube-invalid"),
+        "unstated default must be inferred for notAll matching: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn notall_open_hypercube_still_matches_with_an_extra_dimension() {
+    // WGN 2015-03-25 §3.3: an open negative hypercube applies even when the
+    // context carries dimensions the hypercube does not declare.
+    let dts = dimensions_dts();
+    let ctx = context("c", &segment(&explicit("ProductDimension", "Gadgets")), "");
+    let ctx2 = context(
+        "c2",
+        &segment(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+        "",
+    );
+    let xml = wrap(
+        &format!("{ctx}{ctx2}"),
+        r#"<ex:SegmentProductRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentProductRevenue>
+  <ex:SegmentProductRevenue contextRef="c2" unitRef="usd" decimals="0">50</ex:SegmentProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    let invalid: Vec<&str> = report
+        .findings()
+        .iter()
+        .filter(|f| f.rule().as_str() == "xbrl-validate:dimension-hypercube-invalid")
+        .map(|f| f.message())
+        .collect();
+    assert_eq!(
+        invalid.len(),
+        2,
+        "open notAll must match both contexts: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn notall_closed_hypercube_does_not_match_with_an_extra_dimension() {
+    // WGN 2015-03-25 §3.3: a closed negative hypercube is not matched by a
+    // context that states an undeclared dimension; no closed violation is
+    // charged either, because the negated hypercube is valid.
+    let dts = dimensions_dts();
+    let ctx = context(
+        "c",
+        &segment(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+        "",
+    );
+    let xml = wrap(
+        &ctx,
+        r#"<ex:ClosedSegmentProductRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:ClosedSegmentProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        !report.has_rule("xbrl-validate:dimension-hypercube-invalid"),
+        "closed notAll cannot match a context with an extra dimension: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn notall_closed_hypercube_matches_its_exact_combination() {
+    let dts = dimensions_dts();
+    let ctx = context("c", &segment(&explicit("ProductDimension", "Gadgets")), "");
+    let xml = wrap(
+        &ctx,
+        r#"<ex:ClosedSegmentProductRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:ClosedSegmentProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:dimension-hypercube-invalid"),
+        "closed notAll matches its declared combination: {:?}",
+        report.findings()
     );
 }
 

@@ -432,16 +432,43 @@ fn check_hypercubes(
     }
 }
 
-/// §2.4: one declared combination of a `notAll` use. The context must state no
-/// dimension outside the hypercube in its contextElement, and must state every
-/// usable dimension of the hypercube there (an unusable one can never legally
-/// be stated).
+/// Dimensions 1.0 §2.7 / §3.1.4.1: an unreported explicit dimension takes its
+/// declared default member, which is global to the DTS (§2.7.1). The value is
+/// therefore usable for both `all` completeness (§2.3) and `notAll` matching
+/// (§2.3.1). A stated value in the hypercube's own contextElement always wins;
+/// a typed dimension cannot have a default, so it has no inferred value.
+fn effective_value(
+    dim: &Dimension,
+    stated: &StatedAspects,
+    element: ContextElement,
+) -> Option<Stated> {
+    if stated.stated_in(&dim.concept, element) {
+        return stated.get(&dim.concept);
+    }
+    // An unusable dimension cannot appear in a context (§2.1), so its global
+    // default cannot supply a value for this use either.
+    if !dim.is_usable() {
+        return None;
+    }
+    dim.default_member().map(|_| Stated::Valid)
+}
+
+/// One declared combination of a `notAll` use. A closed hypercube (§2.1.2)
+/// cannot be matched when the context states a dimension it does not declare;
+/// an open one can. Every usable dimension must have a value in the
+/// hypercube's contextElement, either stated or inferred from its default.
 fn combination_matches(context: &Context, hypercube: &Hypercube, stated: &StatedAspects) -> bool {
     let element = hypercube.use_.context_element;
     let members = stated_in(context, element);
-    if members.is_empty() {
-        // An empty container states no combination and cannot match a
-        // hypercube that exists to prohibit dimension values.
+    if hypercube.dimensions.is_empty()
+        || !(!members.is_empty()
+            || hypercube
+                .dimensions
+                .iter()
+                .any(|dim| dim.is_usable() && dim.default_member().is_some()))
+    {
+        // No stated member and no inferable default: the context describes no
+        // combination, so there is nothing for a notAll use to prohibit.
         return false;
     }
     let declared = |aspect: &DimensionalAspect| {
@@ -450,14 +477,13 @@ fn combination_matches(context: &Context, hypercube: &Hypercube, stated: &Stated
             .iter()
             .any(|dim| dim.concept == aspect.dimension)
     };
-    if !members.iter().all(|aspect| declared(aspect)) {
+    if hypercube.use_.is_closed() && !members.iter().all(|aspect| declared(aspect)) {
         return false;
     }
-    hypercube.dimensions.iter().all(|dim| {
-        !dim.is_usable()
-            || (stated.stated_in(&dim.concept, element)
-                && stated.get(&dim.concept) == Some(Stated::Valid))
-    })
+    hypercube
+        .dimensions
+        .iter()
+        .all(|dim| !dim.is_usable() || effective_value(dim, stated, element) == Some(Stated::Valid))
 }
 
 /// One `all`/`notAll` use of `fact.concept` against the context's members:
@@ -474,9 +500,12 @@ fn check_use(
     // §2.1: a usable="false" dimension stated in this hypercube is reported
     // once on the context (DIMENSION_MEMBER_INVALID); the fact is not charged
     // a second time for the same defect.
-    // §2.4: closed="true" prohibits every dimension the hypercube does not
-    // declare, in the hypercube's own contextElement.
-    if use_.is_closed() {
+    // §2.1.2 / §2.4: for a positive (`all`) hypercube, `closed="true"`
+    // prohibits every dimension the hypercube does not declare, in the
+    // hypercube's own contextElement. For a negative (`notAll`) use, closure
+    // instead limits which combinations the negation matches; an extra
+    // dimension there makes the negated hypercube valid, so no violation.
+    if use_.is_closed() && use_.kind == HypercubeKind::All {
         for aspect in &members {
             if !hypercube
                 .dimensions
@@ -509,24 +538,26 @@ fn check_use(
         if !dim.is_usable() {
             continue;
         }
-        match stated.get(&dim.concept) {
-            Some(Stated::Valid) if stated.stated_in(&dim.concept, use_.context_element) => {}
-            Some(Stated::Valid) | Some(Stated::Undecidable) | None => {
-                emit(finding(
-                    rules::DIMENSION_HYPERCUBE_INVALID,
-                    format!(
-                        "{}: context {:?} states no member for {} in {}, which the all hypercube \
-                         {} requires",
-                        fact.concept.to_prefixed(),
-                        context.id,
-                        dim.concept.to_prefixed(),
-                        use_.context_element.as_str(),
-                        use_.hypercube.to_prefixed()
-                    ),
-                    Some(fact.span),
-                ));
-            }
-            Some(Stated::Invalid) => {} // Reported on the context itself.
+        let value = effective_value(dim, stated, use_.context_element);
+        if value == Some(Stated::Valid) ||
+            // An invalid member in this contextElement is already reported on
+            // the context; an `all` use does not charge the fact twice.
+            (use_.kind == HypercubeKind::All && value == Some(Stated::Invalid))
+        {
+            continue;
         }
+        emit(finding(
+            rules::DIMENSION_HYPERCUBE_INVALID,
+            format!(
+                "{}: context {:?} states no member for {} in {}, and it has no default, \
+                 which the all hypercube {} requires",
+                fact.concept.to_prefixed(),
+                context.id,
+                dim.concept.to_prefixed(),
+                use_.context_element.as_str(),
+                use_.hypercube.to_prefixed()
+            ),
+            Some(fact.span),
+        ));
     }
 }
