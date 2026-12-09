@@ -469,7 +469,7 @@ fn prefix_aliases_do_not_change_duplicate_identity() {
         &scenario(&explicit("ProductDimension", "Gadgets")),
     );
     let aliased = r#"<x:scenario><xbrldi:explicitMember xmlns:p="http://example.com/dimensions" dimension="p:ProductDimension">p:Gadgets</xbrldi:explicitMember></x:scenario>"#;
-    let c2 = context("c2", "", &aliased);
+    let c2 = context("c2", "", aliased);
     let xml = wrap(
         &format!("{c1}{c2}"),
         r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
@@ -646,7 +646,7 @@ fn empty_typed_member_of_non_string_type_is_unsupported_not_valid() {
   </x:entity><x:period><x:startDate>2025-01-01</x:startDate><x:endDate>2025-12-31</x:endDate></x:period></x:context>
   <ex:Revenue contextRef="c">100</ex:Revenue>
 </x:xbrl>"#;
-    let report = report(&parse(&xml), &dts);
+    let report = report(&parse(xml), &dts);
     assert!(
         report.has_rule("xbrl-validate:unsupported"),
         "empty non-string typed value cannot be declared valid: {:?}",

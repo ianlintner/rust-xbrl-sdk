@@ -603,9 +603,11 @@ fn typed_member_element_is_preserved_with_its_expanded_name() {
 }
 
 #[test]
-fn explicit_member_qname_is_resolved_without_the_default_namespace() {
-    // XML Schema Part 2 §3.2.18: an unprefixed QName value uses no namespace,
-    // even when a default namespace is declared on the element.
+fn explicit_member_qname_uses_the_in_scope_default_namespace() {
+    // XML Schema 1.0 Part 1 §3.15.3 (QName interpretation): an unprefixed QName
+    // value takes the in-scope default namespace — here `urn:default` on the
+    // xbrldi:explicitMember element. The lexical form is checked per Part 2
+    // §3.2.18, but namespace resolution is not "no namespace".
     let xml = r#"<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi" xmlns:ex="urn:ex">
 <link:schemaRef xlink:type="simple" xlink:href="a.xsd"/>
 <context id="c"><entity><identifier scheme="urn:s">E</identifier></entity><period><forever/></period>
@@ -616,7 +618,7 @@ fn explicit_member_qname_is_resolved_without_the_default_namespace() {
     else {
         panic!("explicit member")
     };
-    assert_eq!(member.namespace(), "");
+    assert_eq!(member.namespace(), "urn:default");
     assert_eq!(member.local_name(), "Plain");
     assert_eq!(member.prefix(), None);
 }
