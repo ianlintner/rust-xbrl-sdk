@@ -55,6 +55,11 @@ impl StatedAspects {
         entry.1.push(aspect.part);
     }
 
+    /// Whether `dimension` is stated anywhere in this context.
+    fn stated_anywhere(&self, dimension: &QName) -> bool {
+        self.0.contains_key(&dimension.to_clark())
+    }
+
     /// Whether `dimension` is stated in `element`.
     fn stated_in(&self, dimension: &QName, element: ContextElement) -> bool {
         let part = part_of(element);
@@ -433,10 +438,11 @@ fn check_hypercubes(
 }
 
 /// Dimensions 1.0 §2.7 / §3.1.4.1: an unreported explicit dimension takes its
-/// declared default member, which is global to the DTS (§2.7.1). The value is
-/// therefore usable for both `all` completeness (§2.3) and `notAll` matching
-/// (§2.3.1). A stated value in the hypercube's own contextElement always wins;
-/// a typed dimension cannot have a default, so it has no inferred value.
+/// declared default member, which is global to the DTS (§2.7.1).
+/// A stated value in the hypercube's own contextElement always wins. A
+/// dimension reported anywhere else in the context is still reported, so it
+/// cannot fall back to its default here (Dimensions 1.0 §2.7 / §3.1.4.1). A
+/// typed dimension cannot have a default, so it has no inferred value.
 fn effective_value(
     dim: &Dimension,
     stated: &StatedAspects,
@@ -444,6 +450,9 @@ fn effective_value(
 ) -> Option<Stated> {
     if stated.stated_in(&dim.concept, element) {
         return stated.get(&dim.concept);
+    }
+    if stated.stated_anywhere(&dim.concept) {
+        return None;
     }
     // An unusable dimension cannot appear in a context (§2.1), so its global
     // default cannot supply a value for this use either.

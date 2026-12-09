@@ -273,11 +273,61 @@ fn closed_hypercube_prohibits_dimensions_it_does_not_declare() {
 }
 
 #[test]
+fn a_dimension_stated_outside_the_hypercube_context_element_has_no_value_here() {
+    // Dimensions 1.0 §2.7 / §3.1.4.1: a default applies only when the context
+    // does not report the dimension at all. A dimension reported in the wrong
+    // container is still reported, so it cannot fall back to its default.
+    let dts = dimensions_dts();
+    let ctx = context(
+        "c",
+        &segment(&explicit("ProductDimension", "Gadgets")),
+        &scenario(&typed("PeriodDimension", "PeriodDomain")),
+    );
+    let xml = wrap(
+        &ctx,
+        r#"<ex:ProductRevenue contextRef="c" unitRef="usd" decimals="0">100</ex:ProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    let invalid: Vec<&str> = report
+        .findings()
+        .iter()
+        .filter(|f| f.rule().as_str() == "xbrl-validate:dimension-hypercube-invalid")
+        .map(|f| f.message())
+        .collect();
+    assert_eq!(
+        invalid.len(),
+        1,
+        "ProductDimension is stated in segment, not the scenario use: {:?}",
+        report.findings()
+    );
+    assert!(invalid[0].contains("ProductDimension"), "{:?}", invalid);
+}
+
+#[test]
+fn notall_does_not_match_a_dimension_stated_outside_its_context_element() {
+    // The open notAll use requires ProductDimension in the segment. Stating it
+    // only in the scenario must not be read as the segment default.
+    let dts = dimensions_dts();
+    let ctx = context("c", "", &scenario(&explicit("ProductDimension", "Gadgets")));
+    let xml = wrap(
+        &ctx,
+        r#"<ex:SegmentProductRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        !report.has_rule("xbrl-validate:dimension-hypercube-invalid"),
+        "the segment holds no product member: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
 fn member_outside_the_hypercube_context_element_is_reported() {
     // c1 states both members in segment, so the all use's scenario has no
     // typed PeriodDimension value (no default exists for a typed dimension).
-    // c2 states it in scenario and leaves ProductDimension to its default,
-    // so only one hypercube finding is expected.
+    // c2 states ProductDimension in scenario too; a dimension reported outside
+    // the use's contextElement cannot fall back to its default, so both
+    // dimensions are missing in the scenario use and two findings are expected.
     let dts = dimensions_dts();
     let c1 = context(
         "c1",
@@ -317,9 +367,14 @@ fn member_outside_the_hypercube_context_element_is_reported() {
         "{:?}",
         report.findings()
     );
-    assert_eq!(context_element.len(), 1, "{:?}", report.findings());
+    assert_eq!(context_element.len(), 2, "{:?}", report.findings());
     assert!(
-        context_element[0].contains("PeriodDimension"),
+        context_element[0].contains("ProductDimension"),
+        "{:?}",
+        context_element
+    );
+    assert!(
+        context_element[1].contains("PeriodDimension"),
         "{:?}",
         context_element
     );

@@ -31,9 +31,12 @@ Duplicate detection is dimension-aware: a context's stated dimensions are part
 of its aspect key, so facts that differ only by dimension are not duplicates.
 The key uses expanded names and typed-member values, never source spans,
 prefix spellings or raw extension nodes (XBRL 2.1 §4.6, Dimensions 1.0 §4).
-A default member is treated as the dimension's value when it is not stated
-(§2.2.1 / §2.7 / §3.1.4.1); stating it is an error. The default is applied to
-both `all` completeness and `notAll` matching. An open negative hypercube still
+A default member is treated as the dimension's value only when the context
+does not report that dimension at all (§2.2.1 / §2.7 / §3.1.4.1); stating it
+is an error. A dimension reported in a different context container from the
+hypercube's `xbrldt:contextElement` has no value there and cannot fall back to
+its default. The default is applied to both `all` completeness and `notAll`
+matching. An open negative hypercube still
 matches a context that carries undeclared dimensions; a closed one does not,
 and no closed violation is charged to a fact for a negative use.
 See XBRL International WGN, "Technical Considerations for the use of XBRL
