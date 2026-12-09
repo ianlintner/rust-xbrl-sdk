@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository from XBRL Dimensions 1.0 Recommendation
+     2012-01-25 §2.3.1, §2.5.2: one `all` hypercube with one typed dimension.
+     No external content. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink"
+               xmlns:xbrldt="http://xbrl.org/2005/xbrldt">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/nonstring">
+    <link:loc xlink:type="locator" xlink:href="example-dimensions-nonstring.xsd#Revenue" xlink:label="revenue"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions-nonstring.xsd#RevenueHypercube" xlink:label="hypercube"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions-nonstring.xsd#NonStringDimension" xlink:label="dimension"/>
+    <link:definitionArc xlink:type="arc" xlink:from="revenue" xlink:to="hypercube"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1" xbrldt:contextElement="segment"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hypercube" xlink:to="dimension"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+  </link:definitionLink>
+</link:linkbase>

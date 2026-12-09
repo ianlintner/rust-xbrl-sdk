@@ -234,11 +234,33 @@ fn check_against(
                 ));
                 return Stated::Invalid;
             }
-            if !node.text.trim().is_empty() {
+            // Any content at all — including a complex value with only
+            // whitespace as direct text — stays unsupported; never certify a
+            // check that was not performed (Dimensions 1.0 §2.5.2).
+            if !node.text.trim().is_empty() || !node.children.is_empty() {
                 emit(finding(
                     rules::UNSUPPORTED,
                     format!(
                         "context {:?} {part} gives typed member content for {dimension}; \
+                         validating it against the XML Schema type of {} is not implemented",
+                        context.id,
+                        typed_domain_ref.to_prefixed()
+                    ),
+                    span,
+                ));
+                return Stated::Undecidable;
+            }
+            // An empty value can only be certified for a string-typed domain.
+            // For an `xs:date`-style domain the schema check was not performed,
+            // so an empty value is unsupported, never Valid.
+            let string_type = dts.concept(typed_domain_ref).is_some_and(|concept| {
+                concept.type_name.to_clark() == "{http://www.w3.org/2001/XMLSchema}string"
+            });
+            if !string_type {
+                emit(finding(
+                    rules::UNSUPPORTED,
+                    format!(
+                        "context {:?} {part} gives an empty typed member for {dimension}; \
                          validating it against the XML Schema type of {} is not implemented",
                         context.id,
                         typed_domain_ref.to_prefixed()
@@ -350,11 +372,12 @@ fn stated_in(context: &Context, element: ContextElement) -> Vec<&DimensionalAspe
         .collect()
 }
 
-/// §2.3 (all) and §2.4 (notAll): is the fact dimensional-valid in its context?
+/// §2.3.1 (all) and §2.4 (notAll): is the fact dimensional-valid in its context?
 ///
 /// A primary item may use several hypercubes: every `all` use must accept the
-/// context and, when any `notAll` use exists, the context must match at least
-/// one of the `notAll` combinations (§2.4).
+/// context. A `notAll` use is the negation of a hypercube: the context is
+/// dimensionally valid only when it does *not* match the declared combination
+/// (Dimensions 1.0 §2.3.1, arcrole `notAll`; §3.1.2 Figure 3).
 fn check_hypercubes(
     instance: &Instance,
     dts: &Dts,
@@ -383,14 +406,14 @@ fn check_hypercubes(
             .filter(|hypercube| hypercube.use_.kind == HypercubeKind::NotAll)
             .collect();
         if !not_all.is_empty()
-            && !not_all
+            && not_all
                 .iter()
                 .any(|hypercube| combination_matches(context, hypercube, stated))
         {
             emit(finding(
                 rules::DIMENSION_HYPERCUBE_INVALID,
                 format!(
-                    "{}: context {:?} matches no combination declared by the notAll hypercube(s) \
+                    "{}: context {:?} matches the combination prohibited by the notAll hypercube(s) \
                      {}",
                     fact.concept.to_prefixed(),
                     context.id,
@@ -416,6 +439,11 @@ fn check_hypercubes(
 fn combination_matches(context: &Context, hypercube: &Hypercube, stated: &StatedAspects) -> bool {
     let element = hypercube.use_.context_element;
     let members = stated_in(context, element);
+    if members.is_empty() {
+        // An empty container states no combination and cannot match a
+        // hypercube that exists to prohibit dimension values.
+        return false;
+    }
     let declared = |aspect: &DimensionalAspect| {
         hypercube
             .dimensions

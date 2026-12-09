@@ -576,7 +576,7 @@ fn dimensional_aspect(
                 span,
             )
         })?;
-    let dimension = resolve_qname_without_default(&dimension_text, &node.namespaces)
+    let dimension = resolve_qname_in_scope(&dimension_text, &node.namespaces)
         .map_err(|message| error(INVALID_DIMENSION, format!("@dimension: {message}"), span))?;
     if siblings
         .iter()
@@ -600,14 +600,13 @@ fn dimensional_aspect(
                 span,
             ));
         }
-        let member =
-            resolve_qname_without_default(&value, &node.namespaces).map_err(|message| {
-                error(
-                    INVALID_DIMENSION,
-                    format!("explicit member: {message}"),
-                    span,
-                )
-            })?;
+        let member = resolve_qname_in_scope(&value, &node.namespaces).map_err(|message| {
+            error(
+                INVALID_DIMENSION,
+                format!("explicit member: {message}"),
+                span,
+            )
+        })?;
         DimensionalMember::ExplicitMember {
             member,
             namespaces: node.namespaces.clone(),
@@ -637,29 +636,33 @@ fn dimensional_aspect(
     })
 }
 
-/// Resolves a lexical QName whose unprefixed form means "no namespace" (XML
-/// Schema 1.0 Part 2 §3.2.18 QName does not apply the default namespace).
-fn resolve_qname_without_default(
-    value: &str,
-    scope: &NamespaceScope,
-) -> Result<QName, &'static str> {
+/// Resolves a lexical QName under XML Schema 1.0 Part 1 §3.15.3 (QName
+/// interpretation): a prefixed value uses the in-scope binding of its prefix;
+/// an unprefixed value uses the in-scope default namespace when present, and
+/// no namespace only when no default is in scope. Lexical form is checked as
+/// in XSD Part 2 §3.2.18.
+fn resolve_qname_in_scope(value: &str, scope: &NamespaceScope) -> Result<QName, &'static str> {
     let (prefix, local) = match value.split_once(':') {
         Some((p, l)) if ncname(p) && ncname(l) => (Some(p), l),
         None if ncname(value) => (None, value),
         _ => return Err("invalid lexical QName"),
     };
-    let Some(prefix) = prefix else {
-        // XML Schema 1.0 Part 2 §3.2.18: an unprefixed QName value has no
-        // namespace, and QName permits the absent (empty) namespace URI.
-        return Ok(QName::from_validated_shared(None, Arc::from(""), local)
-            .expect("NCName already checked"));
+    let namespace = if let Some(prefix) = prefix {
+        let bound = scope
+            .resolve(Some(prefix))
+            .filter(|uri| !uri.is_empty())
+            .ok_or("QName prefix is not bound")?;
+        Arc::clone(bound)
+    } else {
+        // XSD 1.0 Part 1 §3.15.3: an unprefixed QName takes the in-scope
+        // default namespace, or no namespace when none is in scope.
+        scope
+            .resolve(None)
+            .filter(|uri| !uri.is_empty())
+            .cloned()
+            .unwrap_or_default()
     };
-    let namespace = scope
-        .resolve(Some(prefix))
-        .filter(|uri| !uri.is_empty())
-        .ok_or("QName prefix is not bound")?;
-    QName::from_shared(Some(prefix), Arc::clone(namespace), local)
-        .map_err(|_| "QName cannot be represented")
+    QName::from_shared(prefix, namespace, local).map_err(|_| "QName cannot be represented")
 }
 
 /// `inherited` extended by `bindings`; later entries shadow earlier ones.

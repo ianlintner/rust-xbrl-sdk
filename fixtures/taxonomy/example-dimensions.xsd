@@ -31,7 +31,7 @@
   <xs:element name="PeriodDimension" id="PeriodDimension" type="xs:string"
               abstract="true" substitutionGroup="xbrldt:dimensionItem"
               xbrldt:typedDomainRef="#PeriodDomain"/>
-  <xs:element name="PeriodDomain" id="PeriodDomain" type="xs:date"/>
+  <xs:element name="PeriodDomain" id="PeriodDomain" type="xs:string"/>
   <xs:element name="AllProducts" id="AllProducts" type="xs:string" abstract="true"/>
   <xs:element name="Widgets" id="Widgets" type="xs:string" abstract="false"/>
   <xs:element name="Gadgets" id="Gadgets" type="xs:string" abstract="false"/>

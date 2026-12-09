@@ -74,13 +74,16 @@ pub enum DimensionalRole {
     Dimension,
 }
 
-/// Whether `all` (every undirected combination is legal) or `notAll` (only
-/// declared combinations are legal) links a primary item to a hypercube.
+/// Whether `all` (every combination is legal except those it prohibits) or
+/// `notAll` (only the declared combination is prohibited) links a primary item
+/// to a hypercube. Dimensions 1.0 §2.3.1 defines `notAll` as the negation of
+/// the `all` hypercube; §3.1.2 Figure 3 confirms that a matching `notAll`
+/// hypercube makes the primary item invalid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HypercubeKind {
     /// `all`: the closed set is "every combination not explicitly prohibited".
     All,
-    /// `notAll`: only combinations present in declared hypercubes are legal.
+    /// `notAll`: the declared combination is the one prohibited (§2.3.1).
     NotAll,
 }
 

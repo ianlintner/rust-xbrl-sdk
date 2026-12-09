@@ -27,8 +27,9 @@ pub const DIMENSION_TYPED_MEMBER_INVALID: &str = "xbrl-validate:dimension-typed-
 /// (Dimensions 1.0 §2.2.1).
 pub const DIMENSION_DEFAULT_STATED: &str = "xbrl-validate:dimension-default-stated";
 /// A fact is not valid against the hypercubes of its primary item: `all`
-/// completeness, `notAll` presence, `xbrldt:closed` prohibition, contextElement
-/// placement or a non-usable dimension (Dimensions 1.0 §2.3, §2.4).
+/// completeness, a `notAll` combination that is prohibited, `xbrldt:closed`
+/// prohibition, contextElement placement or a non-usable dimension
+/// (Dimensions 1.0 §2.3.1, §3.1.2).
 pub const DIMENSION_HYPERCUBE_INVALID: &str = "xbrl-validate:dimension-hypercube-invalid";
 /// A construct is required by a rule family but is not implemented here.
 pub const UNSUPPORTED: &str = "xbrl-validate:unsupported";

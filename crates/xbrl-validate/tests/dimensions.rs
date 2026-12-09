@@ -320,6 +320,47 @@ fn member_outside_the_hypercube_context_element_is_reported() {
 }
 
 #[test]
+fn notall_hypercube_accepts_a_context_outside_its_combination() {
+    // Dimensions 1.0 §2.3.1 / §3.1.2 Figure 3: a notAll hypercube declares a
+    // combination that is *prohibited*. A context that does not match it makes
+    // the negated hypercube invalid and the primary item valid, so no
+    // dimension-hypercube-invalid finding may be emitted.
+    let dts = dimensions_dts();
+    let ctx = context("c", "", "");
+    let xml = wrap(
+        &ctx,
+        r#"<ex:SegmentRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        !report.has_rule("xbrl-validate:dimension-hypercube-invalid"),
+        "notAll combination not matched: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn notall_hypercube_rejects_a_context_matching_its_combination() {
+    // Dimensions 1.0 §2.3.1 / §3.1.2 Figure 3: matching the declared notAll
+    // combination makes the negated hypercube valid, so the fact is invalid.
+    // RegionDimension is also xbrldt:usable=false, so the context carries its
+    // own member finding; the fact must additionally be reported.
+    let dts = dimensions_dts();
+    let ctx = context("c", &segment(&explicit("RegionDimension", "South")), "");
+    let xml = wrap(
+        &ctx,
+        r#"<ex:SegmentRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:dimension-hypercube-invalid"),
+        "notAll combination matched: {:?}",
+        report.findings()
+    );
+    assert!(report.has_rule("xbrl-validate:dimension-member-invalid"));
+}
+
+#[test]
 fn a_usable_false_notall_dimension_makes_every_fact_invalid() {
     // §2.1 / §2.4: SegmentRevenue's notAll hypercube declares only
     // RegionDimension, and that use marks it xbrldt:usable="false". No context
@@ -336,8 +377,11 @@ fn a_usable_false_notall_dimension_makes_every_fact_invalid() {
         let report = report(&instance, &dts);
         assert_eq!(
             ids(&report),
-            ["xbrl-validate:dimension-member-invalid"],
-            "{member}: the fact is not charged twice: {:?}",
+            [
+                "xbrl-validate:dimension-member-invalid",
+                "xbrl-validate:dimension-hypercube-invalid"
+            ],
+            "{member}: unusable context member plus the matched notAll combination: {:?}",
             report.findings()
         );
     }
@@ -359,7 +403,10 @@ fn a_usable_false_dimension_is_rejected_even_when_in_its_domain() {
     let report = dimensions_only().validate(&instance, Some(&dts));
     assert_eq!(
         ids(&report),
-        ["xbrl-validate:dimension-member-invalid"],
+        [
+            "xbrl-validate:dimension-member-invalid",
+            "xbrl-validate:dimension-hypercube-invalid"
+        ],
         "{:?}",
         report.findings()
     );
@@ -371,6 +418,93 @@ fn a_usable_false_dimension_is_rejected_even_when_in_its_domain() {
 }
 
 // --- Duplicate detection -------------------------------------------------
+
+#[test]
+fn identical_dimensional_contexts_are_inconsistent_duplicates() {
+    // XBRL 2.1 §4.6: contexts with the same entity, period and dimensions are
+    // s-equal regardless of the context ID, the source offsets or the prefixes
+    // used to spell the same expanded names. Two facts with different values
+    // in them are inconsistent duplicates.
+    let dts = dimensions_dts();
+    let c1 = context(
+        "c1",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let c2 = context(
+        "c2",
+        "",
+        &scenario(&format!(
+            "{}{}",
+            explicit("ProductDimension", "Gadgets"),
+            typed("PeriodDimension", "PeriodDomain")
+        )),
+    );
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:duplicate-inconsistent"),
+        "identical dimensional contexts must be inconsistent duplicates: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn prefix_aliases_do_not_change_duplicate_identity() {
+    // Dimensions 1.0 §4: prefixes in @dimension and explicit-member content
+    // must be normalised to expanded names, so two contexts using different
+    // prefixes for the same namespace remain s-equal.
+    let dts = dimensions_dts();
+    let c1 = context(
+        "c1",
+        "",
+        &scenario(&explicit("ProductDimension", "Gadgets")),
+    );
+    let aliased = r#"<x:scenario><xbrldi:explicitMember xmlns:p="http://example.com/dimensions" dimension="p:ProductDimension">p:Gadgets</xbrldi:explicitMember></x:scenario>"#;
+    let c2 = context("c2", "", &aliased);
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:duplicate-inconsistent"),
+        "lexical prefix aliases must not change the aspect key: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn typed_member_content_changes_duplicate_identity() {
+    let dts = dimensions_dts();
+    let typed_value = |value: &str| {
+        format!(
+            r#"<xbrldi:typedMember dimension="ex:PeriodDimension"><ex:PeriodDomain>{value}</ex:PeriodDomain></xbrldi:typedMember>"#
+        )
+    };
+    let c1 = context("c1", "", &scenario(&typed_value("2025-01-01")));
+    let c2 = context("c2", "", &scenario(&typed_value("2025-12-31")));
+    let xml = wrap(
+        &format!("{c1}{c2}"),
+        r#"<ex:ProductRevenue contextRef="c1" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c2" unitRef="usd" decimals="0">200</ex:ProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        !report.has_rule("xbrl-validate:duplicate-inconsistent"),
+        "typed member values are part of the aspect set: {:?}",
+        report.findings()
+    );
+}
 
 #[test]
 fn facts_that_differ_only_by_dimension_are_not_duplicates() {
@@ -392,7 +526,7 @@ fn facts_that_differ_only_by_dimension_are_not_duplicates() {
         "",
         &scenario(&format!(
             "{}{}",
-            explicit("ProductDimension", "Gadgets"),
+            explicit("ProductDimension", "East"),
             typed("PeriodDimension", "PeriodDomain")
         )),
     );
@@ -474,6 +608,80 @@ fn non_member_extension_content_is_still_unsupported() {
         report.findings()
     );
     assert!(!report.is_clean());
+}
+
+#[test]
+fn complex_typed_member_with_blank_direct_text_is_unsupported() {
+    // A typed member's content is typed by an XML Schema type this DTS does not
+    // load. A child element with whitespace-only direct text is still content;
+    // it must fail closed, never be certified as valid.
+    let dts = dimensions_dts();
+    let typed = r#"<xbrldi:typedMember dimension="ex:PeriodDimension"><ex:PeriodDomain>  <ex:child>2025</ex:child>  </ex:PeriodDomain></xbrldi:typedMember>"#;
+    let xml = wrap(
+        &context("c", "", &scenario(typed)),
+        r#"<ex:ProductRevenue contextRef="c" unitRef="usd" decimals="0">100</ex:ProductRevenue>"#,
+    );
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:unsupported"),
+        "complex typed value must fail closed: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn empty_typed_member_of_non_string_type_is_unsupported_not_valid() {
+    let dts = DtsBuilder::new(fixtures().join("taxonomy"))
+        .expect("builder")
+        .discover("example-dimensions-nonstring.xsd")
+        .expect("authored non-string DTS must load");
+    let xml = r#"<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance"
+        xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi"
+        xmlns:link="http://www.xbrl.org/2003/linkbase"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        xmlns:ex="http://example.com/nonstring-dimensions">
+  <link:schemaRef xlink:type="simple" xlink:href="example-dimensions-nonstring.xsd"/>
+  <x:context id="c"><x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier>
+    <x:segment><xbrldi:typedMember dimension="ex:NonStringDimension"><ex:NonStringDomain/></xbrldi:typedMember></x:segment>
+  </x:entity><x:period><x:startDate>2025-01-01</x:startDate><x:endDate>2025-12-31</x:endDate></x:period></x:context>
+  <ex:Revenue contextRef="c">100</ex:Revenue>
+</x:xbrl>"#;
+    let report = report(&parse(&xml), &dts);
+    assert!(
+        report.has_rule("xbrl-validate:unsupported"),
+        "empty non-string typed value cannot be declared valid: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn unprefixed_qname_uses_the_in_scope_default_namespace() {
+    // XSD 1.0 Part 1 §3.15.3 (QName interpretation): an unprefixed QName value
+    // takes the in-scope default namespace when one is present. Two unprefixed
+    // dimensions under different default namespaces must therefore be distinct
+    // aspects, not a "stated twice" parse error.
+    let a = context(
+        "c",
+        &segment(
+            r#"<xbrldi:explicitMember xmlns="http://example.com/other" dimension="ProductDimension">ex:Gadgets</xbrldi:explicitMember>"#,
+        ),
+        "",
+    );
+    let xml = wrap(
+        &a,
+        r#"<ex:SegmentRevenue contextRef="c" unitRef="usd" decimals="0">40</ex:SegmentRevenue>"#,
+    );
+    let instance = parse(&xml);
+    assert_eq!(
+        instance.contexts[0].dimensions.len(),
+        1,
+        "the unprefixed dimension must be parsed once"
+    );
+    assert_eq!(
+        instance.contexts[0].dimensions[0].dimension.namespace(),
+        "http://example.com/other",
+        "default namespace applies to an unprefixed QName value"
+    );
 }
 
 #[test]

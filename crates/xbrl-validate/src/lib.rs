@@ -660,26 +660,18 @@ struct ContextAspects {
     scheme: String,
     identifier: String,
     period: String,
-    scenario: Option<String>,
-    segment: Option<String>,
-    /// Dimensions stated in `segment` then `scenario`, as
-    /// `"{dimension clark}|member"` in document order. Expanded names, not
-    /// prefixes, so two contexts that state the same member compare equal.
-    /// Part of the aspect key: facts that differ only by dimension are not
-    /// duplicates (XBRL 2.1 §4.6 item aspect equality; Dimensions 1.0 §2).
+    /// s-equal context aspects, derived only from the typed dimensions.
+    /// Raw extension nodes, their source spans and their lexical prefixes
+    /// are not aspects (XBRL 2.1 §4.6, Dimensions 1.0 §4), so they must not
+    /// appear here.
     dimensions: Vec<String>,
 }
 
 fn context_aspect_key(context: &Context) -> ContextAspects {
-    fn nodes(nodes: &Option<Vec<xbrl_core::instance::ExtensionNode>>) -> Option<String> {
-        nodes.as_ref().map(|nodes| format!("{nodes:?}"))
-    }
     ContextAspects {
         scheme: context.entity.scheme.clone(),
         identifier: context.entity.identifier.clone(),
         period: format!("{:?}", context.period),
-        scenario: nodes(&context.scenario),
-        segment: nodes(&context.entity.segment),
         dimensions: context
             .dimensions
             .iter()
@@ -692,21 +684,36 @@ fn dimension_aspect_key(aspect: &xbrl_core::instance::DimensionalAspect) -> Stri
     use xbrl_core::instance::DimensionalMember;
     let member = match &aspect.member {
         DimensionalMember::ExplicitMember { member, .. } => member.to_clark(),
-        DimensionalMember::TypedMember(node) => format!(
-            "{}{}",
-            node.name.to_clark(),
-            node.namespaces
-                .declarations()
-                .iter()
-                .map(|(prefix, uri)| format!(" {}={}", prefix.as_deref().unwrap_or(""), uri))
-                .collect::<String>()
-        ),
+        DimensionalMember::TypedMember(node) => {
+            // The typed member's value is its whole element subtree, not just
+            // its name or namespace declarations. Prefix spellings are
+            // normalised to expanded names so lexical aliases stay equal.
+            typed_value_key(node)
+        }
     };
     format!(
         "{}|{}|{member}",
         aspect.part.as_str(),
         aspect.dimension.to_clark()
     )
+}
+
+/// Expanded-name and text serialization of a preserved typed-member element,
+/// excluding source spans and namespace declarations (which carry no value).
+fn typed_value_key(node: &xbrl_core::instance::ExtensionNode) -> String {
+    let mut key = format!("<{}", node.name.to_clark());
+    for (name, _local, value) in &node.attributes {
+        if let Some(name) = name {
+            key.push_str(&format!(" {}={}", name.to_clark(), value));
+        }
+    }
+    key.push('>');
+    key.push_str(&node.text);
+    for child in &node.children {
+        key.push_str(&typed_value_key(child));
+    }
+    key.push_str(&format!("</{}>", node.name.to_clark()));
+    key
 }
 
 /// Normalized value of a fact at its own accuracy. Returns `None` when the

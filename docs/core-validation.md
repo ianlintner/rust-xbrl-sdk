@@ -29,6 +29,8 @@ errors with `xbrl-instance:invalid-dimension`, so they never reach validation.
 
 Duplicate detection is dimension-aware: a context's stated dimensions are part
 of its aspect key, so facts that differ only by dimension are not duplicates.
+The key uses expanded names and typed-member values, never source spans,
+prefix spellings or raw extension nodes (XBRL 2.1 §4.6, Dimensions 1.0 §4).
 A default member is treated as the dimension's value when it is not stated
 (§2.2.1); stating it is an error.
 
@@ -38,12 +40,14 @@ A default member is treated as the dimension's value when it is not stated
 | `xbrl-validate:dimension-member-invalid` | Dimensions 1.0 §2.1.1, §2.1.4 | `fixtures/instance/dimensional-valid.xml` | `fixtures/instance/dimensional-invalid-member.xml`, `dimensions.rs::unusable_domain_member_is_reported`, `dimensions.rs::a_usable_false_dimension_is_rejected_even_when_in_its_domain` |
 | `xbrl-validate:dimension-typed-member-invalid` | Dimensions 1.0 §2.1.2 | `fixtures/instance/dimensional-valid.xml` | `fixtures/instance/dimensional-invalid-typed.xml`, `dimensions.rs::typed_member_of_the_wrong_element_is_reported` |
 | `xbrl-validate:dimension-default-stated` | Dimensions 1.0 §2.2.1 | `fixtures/instance/dimensional-valid.xml`, `dimensions.rs::unstated_default_member_is_a_valid_combination` | `fixtures/instance/dimensional-invalid-default.xml`, `dimensions.rs::stating_the_default_member_is_reported` |
-| `xbrl-validate:dimension-hypercube-invalid` | Dimensions 1.0 §2.3, §2.4 | `dimensions.rs::notall_hypercube_accepts_its_declared_combination` | `fixtures/instance/dimensional-invalid-hypercube.xml`, `dimensions.rs::closed_hypercube_prohibits_dimensions_it_does_not_declare`, `dimensions.rs::member_outside_the_hypercube_context_element_is_reported`, `dimensions.rs::a_usable_false_notall_dimension_makes_every_fact_invalid` |
+| `xbrl-validate:dimension-hypercube-invalid` | Dimensions 1.0 §2.3.1, §3.1.2 | `dimensions.rs::notall_hypercube_accepts_a_context_outside_its_combination` | `fixtures/instance/dimensional-invalid-hypercube.xml`, `dimensions.rs::closed_hypercube_prohibits_dimensions_it_does_not_declare`, `dimensions.rs::member_outside_the_hypercube_context_element_is_reported`, `dimensions.rs::a_usable_false_notall_dimension_makes_every_fact_invalid`, `dimensions.rs::notall_hypercube_rejects_a_context_matching_its_combination` |
 
 Fail-closed limits: a dimension or member the extension DTS does not declare
 may belong to a base taxonomy that is never loaded, and the content of a typed
-member is typed by an XML Schema type this DTS does not load. Both are reported
-as `xbrl-validate:unsupported`, never as a pass. Calculation consistency is not
+member is typed by an XML Schema type this DTS does not load. A typed member
+with element content, or an empty value for a non-string typed domain, is
+reported as `xbrl-validate:unsupported`, never as a pass. An empty value is
+only certified for a string-typed domain. Calculation consistency is not
 yet dimension-aware (non-goal here); no XDT-CONF case is run.
 
 Out of scope: tuples, `xsi:type` substitution,
