@@ -3,8 +3,9 @@
 Status: **milestones 1–7 implemented (bounded slices); milestone 8 records
 integration, benchmark provenance and limitations** (PLAN.md). `xbrl-core` holds
 the typed syntax model, `xbrl-xml` provides bounded XML/instance extraction, and
-`xbrl-taxonomy`, `xbrl-validate`, `xbrl-render` and `xbrl-cli` implement the MVP
-slices. `xbrl-inline` remains a scaffold. This is **not** XBRL conformance;
+`xbrl-taxonomy`, `xbrl-validate`, `xbrl-render`, `xbrl-inline` and `xbrl-cli` implement the MVP
+slices plus the XB-NEXT inline slice. `xbrl-inline` now extracts a bounded
+first slice of iXBRL; it is not a conformance implementation. This is **not** XBRL conformance;
 [support-matrix.md](support-matrix.md) lists the exact scope.
 
 ## Crates and their allowed dependencies
@@ -14,10 +15,10 @@ slices. `xbrl-inline` remains a scaffold. This is **not** XBRL conformance;
 | `xbrl-core` | — (workspace root of the graph) | 1, 3 |
 | `xbrl-xml` | `xbrl-core` (external quick-xml, chrono) | 2, 3 |
 | `xbrl-taxonomy` | `xbrl-core`, `xbrl-xml` | 4 |
-| `xbrl-inline` | `xbrl-core`, `xbrl-xml` | post-MVP |
+| `xbrl-inline` | `xbrl-core`, `xbrl-xml` | post-MVP (XB-NEXT 6) |
 | `xbrl-validate` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy` | 5 |
 | `xbrl-render` | `xbrl-core`, `xbrl-taxonomy` | 6 |
-| `xbrl-cli` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy`, `xbrl-validate`, `xbrl-render`, `xbrl-conformance` | 7, XB-NEXT 2 |
+| `xbrl-cli` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy`, `xbrl-validate`, `xbrl-render`, `xbrl-conformance`, `xbrl-inline` | 7, XB-NEXT 2, 6 |
 | `xbrl-conformance` | `xbrl-core`, `xbrl-xml`, `xbrl-taxonomy`, `xbrl-validate` | XB-NEXT |
 
 Rules that make the boundaries load-bearing:
@@ -87,6 +88,33 @@ Rules that make the boundaries load-bearing:
 * Benchmarks use criterion (`cargo bench -p xbrl-core`) over the same fixtures.
   CI only builds them (`--no-run`); there is no performance claim until a
   baseline is recorded with reproducible provenance (PLAN.md milestone 8).
+
+## ADR: `xbrl-inline` extracts; `xbrl-xml` types (XB-NEXT 6)
+
+Context: iXBRL needs an attack-surface boundary distinct from XBRL 2.1 XML —
+XHTML wrapper markup, scripts, remote references and `ix:continuation` chains —
+but the typed instance model must stay identical so `xbrl-validate` and
+`xbrl-render` need no second implementation.
+
+Decision: `xbrl-inline` reads the XHTML with the shared bounded
+`xbrl_xml::reader::XmlReader` and the same [`limits::Limits`](../crates/xbrl-xml/src/limits.rs),
+rejects scripts/remote references/DOCTYPE/nested hostile constructs with
+`xbrl-inline:*` diagnostics, and copies hidden contexts/units/schemaRefs plus
+synthesized item facts into an XBRL 2.1 instance. `xbrl_xml::instance::parse_instance`
+then produces the typed `Instance`. The edge `xbrl-cli → xbrl-inline` is
+one-directional and additive: nothing else depends on `xbrl-inline`, and
+`xbrl-inline` depends only on `xbrl-core` and `xbrl-xml`. Unsupported inline
+constructs (`ix:tuple`, `ix:footnote`, `ix:exclude`, unmapped formats) report
+`xbrl-inline:unsupported`; they are never silently dropped. Before a fact is
+synthesized, its `@name` is checked as a lexical `NCName:NCName` QName and its
+prefix resolved against the namespace bindings in scope at that fact's own
+start tag (tracked with a scoped stack), so decoded entities cannot inject
+markup, sibling rebinding cannot change an earlier fact's concept, and inner
+default declarations cannot leak into the synthesized root. Numeric scaling is
+exact string arithmetic with `scale` limited to -99..=99 so no single attribute
+can defeat the shared limits; leading-dot decimals keep their leading zero-less
+form, and `ixt:numcomma`/`ixt:numcommadot` follow Transformation Registry 1 with
+the prefix resolved against its namespace URI.
 
 ## ADR: `xbrl-conformance` runs suites, it does not decide validity
 

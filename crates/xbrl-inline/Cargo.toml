@@ -1,6 +1,6 @@
 [package]
 name = "xbrl-inline"
-description = "Inline XBRL (iXBRL) support (scaffold: no implementation yet)."
+description = "Bounded first slice of Inline XBRL (iXBRL) extraction into the typed instance model."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

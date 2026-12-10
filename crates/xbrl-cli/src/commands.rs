@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use xbrl_conformance::{SuiteReport, run_suite};
 use xbrl_core::diagnostic::{Diagnostic, Severity};
 use xbrl_core::instance::Instance;
+use xbrl_inline::{ExtractOptions, extract_inline};
 use xbrl_render::{
     RenderInput, RenderOptions, build_reports, render_csv, render_html, render_text,
 };
@@ -22,7 +23,9 @@ use xbrl_xml::instance::parse_instance;
 use xbrl_xml::limits::Limits;
 
 use crate::ExitStatus;
-use crate::args::{ConformanceArgs, DtsArgs, Format, InstanceArgs, RenderArgs, ValidateArgs};
+use crate::args::{
+    ConformanceArgs, DtsArgs, Format, InputKind, InstanceArgs, RenderArgs, ValidateArgs,
+};
 use crate::json::{
     ConformanceCase, ConformanceCounts, ConformanceSummary, OutputView, ParseSummary, Summary,
     ValidateSummary,
@@ -133,7 +136,11 @@ impl CommandResult {
     }
 }
 
-fn read_instance(command: &'static str, path: &str) -> Result<Instance, Box<CommandResult>> {
+fn read_instance(
+    command: &'static str,
+    path: &str,
+    kind: InputKind,
+) -> Result<Instance, Box<CommandResult>> {
     let file = std::fs::File::open(path).map_err(|error| {
         Box::new(CommandResult::input_error(
             command,
@@ -141,7 +148,11 @@ fn read_instance(command: &'static str, path: &str) -> Result<Instance, Box<Comm
             format!("cannot read instance `{path}`: {error}"),
         ))
     })?;
-    parse_instance(file, Limits::default()).map_err(|finding| {
+    let parsed = match kind {
+        InputKind::Xml => parse_instance(file, Limits::default()),
+        InputKind::Inline => extract_inline(file, ExtractOptions::default()),
+    };
+    parsed.map_err(|finding| {
         Box::new(CommandResult::findings(
             command,
             path.to_owned(),
@@ -196,7 +207,7 @@ fn empty_summary(command: &'static str, dts_entry: Option<&str>) -> Summary {
 /// Runs `xbrl parse <INSTANCE>`.
 pub(crate) fn parse(args: InstanceArgs) -> CommandResult {
     let path = args.path.clone();
-    let instance = match read_instance("parse", &path) {
+    let instance = match read_instance("parse", &path, args.input_kind) {
         Ok(instance) => instance,
         Err(result) => return *result,
     };
@@ -216,7 +227,7 @@ pub(crate) fn parse(args: InstanceArgs) -> CommandResult {
 /// Runs `xbrl validate <INSTANCE> [--dts DIR --entry REF]`.
 pub(crate) fn validate(args: ValidateArgs) -> CommandResult {
     let path = args.path.clone();
-    let instance = match read_instance("validate", &path) {
+    let instance = match read_instance("validate", &path, args.input_kind) {
         Ok(instance) => instance,
         Err(result) => return *result,
     };
@@ -271,7 +282,7 @@ pub(crate) fn validate(args: ValidateArgs) -> CommandResult {
 /// Runs `xbrl render <INSTANCE> --dts DIR --entry REF [--format FMT]`.
 pub(crate) fn render(args: RenderArgs) -> CommandResult {
     let path = args.path.clone();
-    let instance = match read_instance("render", &path) {
+    let instance = match read_instance("render", &path, args.input_kind) {
         Ok(instance) => instance,
         Err(result) => return *result,
     };

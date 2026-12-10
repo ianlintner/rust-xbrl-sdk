@@ -15,9 +15,9 @@ A breaking change to field names or vocabulary requires a new schema id.
 
 | Operation | Command | Purpose |
 | --- | --- | --- |
-| parse | `xbrl --json parse INSTANCE` | Typed-model counts; parse failures as diagnostics |
-| validate | `xbrl --json validate INSTANCE [--dts DIR --entry REF]` | Rule engine in `xbrl-validate` |
-| render | `xbrl --json render INSTANCE --dts DIR --entry REF [--format text\|html\|csv]` | Presentation tables from the typed model; resolvable dimensional contexts get an axis row, unresolvable ones an explicit unsupported cell |
+| parse | `xbrl --json parse INSTANCE [--input-kind xml\|inline]` | Typed-model counts; parse failures as diagnostics |
+| validate | `xbrl --json validate INSTANCE [--input-kind xml\|inline] [--dts DIR --entry REF]` | Rule engine in `xbrl-validate` |
+| render | `xbrl --json render INSTANCE [--input-kind xml\|inline] --dts DIR --entry REF [--format text\|html\|csv]` | Presentation tables from the typed model; resolvable dimensional contexts get an axis row, unresolvable ones an explicit unsupported cell |
 | conformance | `xbrl --json conformance --suite DIR` | Per-variation outcomes for a local, already-unpacked suite directory (`testcases.xml`); counts and one entry per case |
 
 `--json` may appear anywhere. All paths are local; `--dts` is a local directory
@@ -72,6 +72,21 @@ or `null`). `diagnostics_truncated` is true when a component dropped findings.
 {"schema":"xbrl-sdk/cli-result/v1","command":"parse","status":"findings","exit_code":1,"input":{"path":"fixtures/instance/invalid-root.xml"},"summary":{"kind":"parse"},"diagnostics":[{"rule":"xbrl-instance:invalid-root","severity":"error","message":"expected xbrli:xbrl","span":{"start":39,"end":104}}],"diagnostics_truncated":false,"error":null,"output":null}
 ```
 
+`xbrl --json validate --input-kind inline fixtures/inline/basic.xhtml --dts
+fixtures/taxonomy --entry example.xsd` (authored inline fixture; same core rules,
+schema-valid envelope, exit 0)
+
+```json
+{"schema":"xbrl-sdk/cli-result/v1","command":"validate","status":"ok","exit_code":0,"input":{"path":"fixtures/inline/basic.xhtml"},"summary":{"rules_executed":["structural","references","duplicate-consistency","calculation","dimensions"],"findings":0,"errors":0,"warnings":0,"info":0,"findings_truncated":false,"dts_entry":"example.xsd"},"diagnostics":[],"diagnostics_truncated":false,"error":null,"output":null}
+```
+
+`xbrl --json parse --input-kind inline fixtures/inline/script.xhtml` (hostile
+inline fixture fails closed with a typed `xbrl-inline:*` diagnostic)
+
+```json
+{"schema":"xbrl-sdk/cli-result/v1","command":"parse","status":"findings","exit_code":1,"input":{"path":"fixtures/inline/script.xhtml"},"summary":{"kind":"parse"},"diagnostics":[{"rule":"xbrl-inline:script-forbidden","severity":"error","message":"script elements are not executed or extracted","span":{"start":401,"end":432}}],"diagnostics_truncated":false,"error":null,"output":null}
+```
+
 `xbrl --json conformance --suite fixtures/conformance-smoke` (authored smoke
 suite: two inputs are deliberately unusable, so exit 1)
 
@@ -88,8 +103,14 @@ errored case (so the envelope is internally consistent when `status` is
 
 Resource limits live in the SDK (`xbrl-xml` `Limits`, DTS limits, validation
 limits); the CLI exposes no flag to raise them. Out of scope: AI verdicts, online
-services, UI, Arelle/Python runtime, SEC/ESMA certification, inline XBRL and
-Table Linkbase. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
+services, UI, Arelle/Python runtime, SEC/ESMA certification. Inline XBRL and
+Table Linkbase remain out of scope beyond the bounded first slice exposed by
+`--input-kind inline`; see `docs/support-matrix.md`. For inline numeric facts the
+XBRL value is the displayed value × 10^`scale`; `scale` is limited to -99..=99,
+leading-dot decimals are preserved, and out-of-range scales, non-numeric
+displayed text, non-QName fact names and formats outside Transformation Registry
+1 fail closed with `xbrl-inline:unsupported`. Fact concepts use the namespace
+bindings in scope at the fact's own start tag. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
 axes row above the fact's value; a fact whose dimensions cannot be resolved
 stays an explicit `[unsupported: dimensional context]` cell with its value
 withheld, never a silently dropped or borrowed axis.
