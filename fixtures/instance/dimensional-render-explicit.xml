@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<!-- Authored for this repository from XBRL Dimensions 1.0 Recommendation
+     2012-01-25 §2.1/§2.7 (explicit members, default member) against
+     fixtures/taxonomy/example-dimensions.xsd. Not copied from any suite. -->
+<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance"
+        xmlns:link="http://www.xbrl.org/2003/linkbase"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi"
+        xmlns:iso="http://www.xbrl.org/2003/iso4217"
+        xmlns:ex="http://example.com/dimensions">
+  <link:schemaRef xlink:type="simple" xlink:href="example-dimensions.xsd"/>
+  <x:context id="c-gadgets">
+    <x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier></x:entity>
+    <x:period><x:instant>2025-12-31</x:instant></x:period>
+    <x:scenario><xbrldi:explicitMember dimension="ex:ProductDimension">ex:Gadgets</xbrldi:explicitMember></x:scenario>
+  </x:context>
+  <!-- ProductDimension's default member (AllProducts) is deliberately not
+       stated (Dimensions 1.0 §2.7), so the axis shows the inferred member. -->
+  <x:context id="c-default">
+    <x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier></x:entity>
+    <x:period><x:instant>2025-12-31</x:instant></x:period>
+  </x:context>
+  <x:unit id="usd"><x:measure>iso:USD</x:measure></x:unit>
+  <ex:ProductRevenue contextRef="c-gadgets" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+  <ex:ProductRevenue contextRef="c-default" unitRef="usd" decimals="0">200</ex:ProductRevenue>
+  <!-- No SegmentRevenue fact here: its only arc is `notAll`, so it is not a
+       primary item of any `all` hypercube and this rendering slice withholds
+       its value in a dimensional context. The fail-closed case is covered by
+       the dedicated fail-closed tests, not by these resolved goldens. -->
+</x:xbrl>

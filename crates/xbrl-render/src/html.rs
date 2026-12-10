@@ -52,7 +52,20 @@ pub fn render_html(reports: &[Report]) -> String {
             let _ = write!(out, "<th scope=\"col\">{}</th>", escape(h));
         }
         out.push_str("</tr>\n</thead>\n<tbody>\n");
-        for row in &r.table.rows {
+        for (i, row) in r.table.rows.iter().enumerate() {
+            if r.table
+                .axes
+                .get(i)
+                .is_some_and(|axes| axes.iter().any(|axis| !axis.is_empty()))
+            {
+                out.push_str("<tr class=\"axes\">");
+                for (j, axis) in r.table.axes[i].iter().enumerate() {
+                    let tag = if j == 0 { "th scope=\"row\"" } else { "td" };
+                    let close = if j == 0 { "th" } else { "td" };
+                    let _ = write!(out, "<{tag}>{}</{close}>", escape(axis));
+                }
+                out.push_str("</tr>\n");
+            }
             let _ = write!(out, "<tr class=\"depth-{}\">", row.depth);
             for (i, c) in row.cells.iter().enumerate() {
                 let tag = if i == 0 { "th scope=\"row\"" } else { "td" };

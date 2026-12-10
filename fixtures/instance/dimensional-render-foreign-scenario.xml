@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- Authored for this repository. Extension content in scenario that is not an
+     xbrldi member must fail closed; it must not be read as "no dimensions". -->
+<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance"
+        xmlns:link="http://www.xbrl.org/2003/linkbase"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        xmlns:ex="http://example.com/dimensions"
+        xmlns:iso="http://www.xbrl.org/2003/iso4217">
+  <link:schemaRef xlink:type="simple" xlink:href="example-dimensions.xsd"/>
+  <x:context id="c">
+    <x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier></x:entity>
+    <x:period><x:instant>2025-12-31</x:instant></x:period>
+    <x:scenario><ex:Note>not a dimension</ex:Note></x:scenario>
+  </x:context>
+  <x:unit id="usd"><x:measure>iso:USD</x:measure></x:unit>
+  <ex:ProductRevenue contextRef="c" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+</x:xbrl>

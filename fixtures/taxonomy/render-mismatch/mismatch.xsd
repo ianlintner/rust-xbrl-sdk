@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository. Self-contained taxonomy for the rendering
+     fail-closed tests: an `all` hypercube declared for the segment, so a
+     context that states its member in the scenario cannot be laid out. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:ex="http://example.com/render-mismatch"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/render-mismatch"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="mismatch-definition.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+      <link:linkbaseRef xlink:type="simple" xlink:href="mismatch-presentation.xml" xlink:role="http://www.xbrl.org/2003/role/presentationLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Root" id="Root" type="xs:string" abstract="true"/>
+  <xs:element name="Primary" id="Primary" type="xs:decimal" substitutionGroup="xbrli:item" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="HC" id="HC" type="xs:string" abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="Dim" id="Dim" type="xs:string" abstract="true" substitutionGroup="xbrldt:dimensionItem"/>
+  <xs:element name="Domain" id="Domain" type="xs:string" abstract="true"/>
+  <xs:element name="Member" id="Member" type="xs:string"/>
+</xs:schema>

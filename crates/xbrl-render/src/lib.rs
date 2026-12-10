@@ -16,10 +16,19 @@
 //!   [`xbrl_taxonomy::model`]); source text is never re-parsed.
 //! * Rendering never decides validity. Missing, duplicate and nil facts are shown
 //!   as explicit states; no value is manufactured or silently chosen.
-//! * **Unsupported, not valid-by-inference:** XBRL Dimensions, hypercubes, typed
-//!   dimensions, SEC/ESMA profiles and any certification. A context carrying
-//!   segment or scenario content is rendered as an *unsupported* column whose
-//!   values are withheld.
+//! * **Dimensional contexts (bounded slice):** with a DTS, every aspect of a
+//!   fact's context is resolved against an `all` hypercube declared for that
+//!   fact's own concept. Facts whose aspects resolve get an axes row directly
+//!   above their value row, naming each axis (hypercube, dimension, member) in
+//!   hypercube/dimension declaration order then member QName; explicit members
+//!   and typed member values are shown, and an unstated explicit dimension
+//!   shows its declared default. One concept cannot borrow another concept's
+//!   hypercube. A fact whose aspects cannot be resolved stays an explicit
+//!   `[unsupported: dimensional context]` cell with its value withheld; a
+//!   missing fact is never given an unsupported state. `notAll` prohibitions,
+//!   Table Linkbase and filing-viewer fidelity are out of scope; `xbrl-validate`,
+//!   not this crate, decides dimensional validity. SEC/ESMA profiles and
+//!   certification remain out of scope.
 //! * Output is deterministic: it depends only on the input values and their
 //!   order. Text width is measured in `char`s (no East-Asian width tables).
 //! * A presentation network is walked once per concept: a second path to an

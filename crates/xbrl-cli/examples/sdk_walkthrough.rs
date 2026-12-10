@@ -71,6 +71,7 @@ fn walkthrough() -> Result<(), String> {
             relationships: dts.relationships(),
             labels: dts.all_labels(),
             concepts: dts.concepts(),
+            dimensions: Some(dts.dimensions()),
         },
         &RenderOptions::default(),
     );

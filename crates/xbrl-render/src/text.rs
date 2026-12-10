@@ -25,7 +25,16 @@ pub(crate) fn flatten(s: &str) -> String {
 
 fn lines(table: &Table) -> Vec<Vec<String>> {
     let mut all = vec![table.headers.iter().map(|h| flatten(h)).collect::<Vec<_>>()];
-    for row in &table.rows {
+    for (i, row) in table.rows.iter().enumerate() {
+        // Per-row axis group: only rows with a resolvable (or explicitly
+        // unsupported) dimensional aspect get an axes line.
+        if table
+            .axes
+            .get(i)
+            .is_some_and(|axes| axes.iter().any(|axis| !axis.is_empty()))
+        {
+            all.push(table.axes[i].iter().map(|axis| flatten(axis)).collect());
+        }
         let mut cells: Vec<String> = row.cells.iter().map(|c| flatten(&c.text)).collect();
         if let Some(first) = cells.first_mut() {
             *first = format!("{}{first}", "  ".repeat(row.depth));

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository from XBRL 2.1 §5.2.4 (presentation links).
+     Presents the dimensional primary items of example-dimensions.xsd. No
+     external content; not copied from any conformance suite. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink">
+  <link:presentationLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/presentationLink">
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#ProductRevenue" xlink:label="productRevenue"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#SegmentRevenue" xlink:label="segmentRevenue"/>
+    <link:presentationArc xlink:type="arc" xlink:from="productRevenue" xlink:to="segmentRevenue"
+        xlink:arcrole="http://www.xbrl.org/2003/arcrole/parent-child" order="1"/>
+  </link:presentationLink>
+</link:linkbase>

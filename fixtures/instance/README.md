@@ -8,6 +8,13 @@ Official suite for **external smoke only**, not copied into this repository beca
 
 Dimensional members (`xbrldi:explicitMember`/`xbrldi:typedMember`) are typed by
 `xbrl-xml` and validated by `xbrl-validate`; the instances and their expected
-rule ids are listed in `dimensional-README.md`.
+rule ids are listed in `dimensional-README.md`. The separate
+`dimensional-render-explicit.xml` and `dimensional-render-typed.xml` instances
+are rendering fixtures with `DtsBuilder` entry `example-dimensions-render.xsd`; their
+byte-exact outputs are in `fixtures/render/`. The authored
+`dimensional-render-foreign-scenario.xml` and
+`dimensional-render-mismatched-context.xml` instances drive fail-closed rendering
+tests (non-member scenario content, and a scenario member under a segment
+hypercube from the separate authored DTS in `taxonomy/render-mismatch/`).
 
 `invalid-root.xml`: authored negative CLI smoke fixture with a non-XBRL document element. It exercises `xbrl-instance:invalid-root` only; it is not a conformance testcase.
