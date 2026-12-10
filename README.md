@@ -223,8 +223,13 @@ first slice: `ix:nonNumeric` (with continuations), `ix:nonFraction` (supported
 `format`/`scale`/`sign` subset), hidden contexts, units and schemaRefs. For
 `ix:nonFraction` the XBRL value is the displayed number × 10^`scale` (Inline
 XBRL 1.0 §2.1); `scale` is bounded to -99..=99, displayed text must be a plain
-unsigned decimal, and `sign="-"` negates it. Fact names must be valid, bound
-QNames. Scripts,
+unsigned decimal (leading-dot forms such as `.5` are preserved), and
+`sign="-"` negates it. Supported `format` values are the default,
+`ixt:no-determined-pattern`, `ixt:numcomma` (comma decimal separator) and
+`ixt:numcommadot` (comma grouping, dot decimal), resolved against Transformation
+Registry 1 by namespace URI. Fact names must be valid QNames resolved against
+the bindings in scope at the fact's own start tag, so sibling prefix rebinding
+cannot change an earlier fact's concept. Scripts,
 remote references, DOCTYPE/entities, broken continuations and unsupported
 constructs fail closed with `xbrl-inline:*` diagnostics. No network access and
 no HTML5 (non-XML) parsing. See [fixtures/inline/README.md](fixtures/inline/README.md)

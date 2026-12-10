@@ -107,8 +107,10 @@ services, UI, Arelle/Python runtime, SEC/ESMA certification. Inline XBRL and
 Table Linkbase remain out of scope beyond the bounded first slice exposed by
 `--input-kind inline`; see `docs/support-matrix.md`. For inline numeric facts the
 XBRL value is the displayed value × 10^`scale`; `scale` is limited to -99..=99,
-and out-of-range scales, non-numeric displayed text and non-QName fact names
-fail closed with `xbrl-inline:unsupported`. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
+leading-dot decimals are preserved, and out-of-range scales, non-numeric
+displayed text, non-QName fact names and formats outside Transformation Registry
+1 fail closed with `xbrl-inline:unsupported`. Fact concepts use the namespace
+bindings in scope at the fact's own start tag. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
 axes row above the fact's value; a fact whose dimensions cannot be resolved
 stays an explicit `[unsupported: dimensional context]` cell with its value
 withheld, never a silently dropped or borrowed axis.

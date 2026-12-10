@@ -40,6 +40,7 @@ pub const IX: &str = "http://www.xbrl.org/2013/inlineXBRL";
 pub const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const XBRL_INSTANCE: &str = "http://www.xbrl.org/2003/instance";
 const XBRL_LINKBASE: &str = "http://www.xbrl.org/2003/linkbase";
+const IXT: &str = "http://www.xbrl.org/inlineXBRL/transformation/2010-04-20";
 const XLINK: &str = "http://www.w3.org/1999/xlink";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 
@@ -200,6 +201,8 @@ struct Active {
     depth: usize,
     start: StartElement,
     text: String,
+    /// Bindings in scope at this element's start tag.
+    bindings: Vec<NamespaceBinding>,
     /// Byte offset just after the wrapper's start tag.
     child_start: Option<usize>,
 }
@@ -209,6 +212,10 @@ struct FactDraft {
     start: StartElement,
     text: String,
     continued_at: Option<String>,
+    /// Prefix bindings in scope at the fact's own start tag. Captured at that
+    /// point so later sibling declarations can never change the meaning of a
+    /// QName in an earlier fact.
+    bindings: Vec<NamespaceBinding>,
 }
 
 #[derive(Debug)]
@@ -216,6 +223,15 @@ struct ContinuationDraft {
     id: String,
     continued_at: Option<String>,
     text: String,
+}
+
+/// A namespace scope frame. Frames are pushed for every element and popped on
+/// its end tag, so a declaration applies only to its own subtree (Namespaces
+/// in XML §3). The root's frame is retained as the base for the synthesized
+/// instance; other declarations travel with their facts/binding snapshots.
+#[derive(Debug, Default)]
+struct Scope {
+    bindings: Vec<NamespaceBinding>,
 }
 
 /// Extracts an [`Instance`] from an XHTML/iXBRL document.
@@ -230,13 +246,17 @@ struct ContinuationDraft {
 /// then typed by `xbrl_xml::instance::parse_instance` under the same limits, so
 /// the typed model has one implementation.
 ///
-/// The numeric subset is deliberately narrow: displayed decimal text must be
-/// unsigned and plain (no scientific notation, grouping formats other than
-/// `ixt:numcomma`, or parentheses), `scale` is an integer in `-99..=99`, and
-/// the XBRL fact value is the displayed number × 10^`scale` (Inline XBRL 1.0
-/// §2.1). `sign="-"` negates the value. Fact `@name` values must be lexical
-/// `NCName:NCName` QNames with a resolvable prefix before they are copied into
-/// the synthesized instance; this prevents entity-decoded markup injection.
+/// The numeric subset is deliberately narrow: the displayed decimal text must
+/// be an unsigned plain number (leading-dot decimals such as `.5` are valid),
+/// `scale` is an integer in `-99..=99`, and the XBRL fact value is the displayed
+/// number × 10^`scale` (Inline XBRL 1.0 §2.1). `sign="-"` negates the value.
+/// Supported `format` values are the default, `ixt:no-determined-pattern`,
+/// `ixt:numcomma` (comma as decimal separator) and `ixt:numcommadot` (comma
+/// grouping with a dot decimal), with `ixt` resolved against Transformation
+/// Registry 1; anything else reports [`UNSUPPORTED`]. Fact `@name` values must
+/// be lexical `NCName:NCName` QNames resolved against the bindings in scope at
+/// that fact's own start tag; sibling prefix rebinding cannot change an
+/// earlier fact's concept, and decoded entities cannot inject markup.
 ///
 /// # Errors
 ///
@@ -272,13 +292,14 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
     let mut reader = XmlReader::new(Cursor::new(bytes.clone()), limits.clone());
     let mut elements = 0u32;
     let mut depth = 0usize;
-    // All declarations in document order, root first. Later declarations of
-    // the same prefix shadow earlier ones, matching XML namespace scope for
-    // the facts copied out of the document (Namespaces in XML §3).
-    let mut all_ns: Vec<NamespaceBinding> = Vec::new();
+    // Scopes are pushed/popped with elements. The root frame is kept so the
+    // synthesized instance can declare the prefixes used by copied hidden
+    // resources; fact prefixes are captured from the scope at their start tag.
+    let mut scopes: Vec<Scope> = Vec::new();
+    let mut root_bindings: Vec<NamespaceBinding> = Vec::new();
     let mut hidden_depth: Option<usize> = None;
     let mut active: Option<Active> = None;
-    let mut hidden_xml: Vec<String> = Vec::new();
+    let mut hidden_xml: Vec<(String, Vec<NamespaceBinding>)> = Vec::new();
     let mut fact_drafts: Vec<FactDraft> = Vec::new();
     let mut continuations: Vec<ContinuationDraft> = Vec::new();
 
@@ -302,14 +323,19 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                             start.span,
                         ));
                     }
-                    all_ns.extend(start.namespaces.iter().cloned());
+                    root_bindings = start.namespaces.clone();
+                    scopes.push(Scope {
+                        bindings: start.namespaces.clone(),
+                    });
                     continue;
                 }
-                // Inner declarations are in scope for facts below this point.
-                // The reader has already bound them on the element names.
-                if !start.namespaces.is_empty() {
-                    all_ns.extend(start.namespaces.iter().cloned());
-                }
+                // Only declarations on this element enter its scope; they are
+                // removed again at its end tag. The reader has bound element
+                // names using the same scope.
+                scopes.push(Scope {
+                    bindings: start.namespaces.clone(),
+                });
+                let in_scope = in_scope_bindings(&scopes);
                 security_check(&start)?;
                 if is_ix(&start, "tuple") || is_ix(&start, "footnote") || is_ix(&start, "exclude") {
                     return Err(error(
@@ -361,6 +387,7 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                         child_start: Some(start.span.end()),
                         start,
                         text: String::new(),
+                        bindings: in_scope,
                     });
                 } else if is_ix(&start, "nonNumeric")
                     || is_ix(&start, "nonFraction")
@@ -379,6 +406,7 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                         start,
                         text: String::new(),
                         child_start: None,
+                        bindings: in_scope,
                     });
                 }
             }
@@ -400,7 +428,7 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                                     SourceSpan::new(from, end.span.start()).expect("valid span"),
                                 );
                                 if !raw.trim().is_empty() {
-                                    hidden_xml.push(raw);
+                                    hidden_xml.push((raw, open.bindings));
                                 }
                             }
                             Capture::NonNumeric | Capture::NonFraction => {
@@ -409,6 +437,7 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                                     start: open.start,
                                     text: open.text,
                                     continued_at,
+                                    bindings: open.bindings,
                                 });
                             }
                             Capture::Continuation => {
@@ -435,6 +464,13 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                     }
                 } else if hidden_depth == Some(depth) && is_ix_end(&end, "hidden") {
                     hidden_depth = None;
+                }
+                if scopes.pop().is_none() {
+                    return Err(error(
+                        INVALID_ROOT,
+                        "unbalanced element in inline document",
+                        end.span,
+                    ));
                 }
                 depth -= 1;
             }
@@ -463,19 +499,68 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
     let mut serialized = String::new();
     let mut synthesized = String::new();
     synthesized.push_str("<xbrli:xbrl");
-    // Declarations for the namespaces used by the synthesized facts and the
-    // copied hidden resources, including those made on inner elements. A
-    // later declaration of a prefix shadows an earlier one.
-    let mut declarations: Vec<(&str, &str)> = Vec::new();
-    for binding in &all_ns {
+    // Resolve the concept IRI from the bindings in scope at each fact's own
+    // start tag. The synthesized instance binds each distinct IRI to a stable
+    // generated prefix, so an inner `xmlns` or a sibling rebinding can never
+    // change another fact's meaning or collide with the copied hidden XML.
+    let mut concept_uris: Vec<String> = Vec::new();
+    for draft in &fact_drafts {
+        let name = attr(&draft.start, "name")
+            .map(collapse)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| error(UNSUPPORTED, "inline fact has no @name", draft.start.span))?;
+        let (uri, _) = resolve_fact_name(&name, &draft.bindings, draft.start.span)?;
+        if !concept_uris.contains(&uri) {
+            concept_uris.push(uri);
+        }
+    }
+
+    let mut generated_prefixes: HashMap<String, String> = HashMap::new();
+    let mut next_prefix = 0usize;
+    for uri in &concept_uris {
+        if generated_prefixes.contains_key(uri) {
+            continue;
+        }
+        loop {
+            let prefix = format!("ixn{next_prefix}");
+            next_prefix += 1;
+            if !declarations_prefix_taken(&root_bindings, &hidden_xml, &prefix)
+                && !generated_prefixes.values().any(|value| *value == prefix)
+            {
+                generated_prefixes.insert(uri.clone(), prefix);
+                break;
+            }
+        }
+    }
+    // Declarations for the copied hidden resources come only from the root's
+    // bindings. Inner declarations stay on their own elements in the copied
+    // XML, and a default namespace on an inner element can never reach here.
+    let mut declarations: Vec<(String, String)> = Vec::new();
+    for binding in &root_bindings {
         if let Some(prefix) = binding.prefix() {
-            declarations.retain(|(existing, _)| *existing != prefix);
-            declarations.push((prefix, binding.uri()));
-        } else if !declarations
-            .iter()
-            .any(|(p, u)| *p == "xmlns" && *u == binding.uri())
-        {
-            declarations.push(("xmlns", binding.uri()));
+            declarations.push((prefix.to_owned(), binding.uri().to_owned()));
+        }
+    }
+    // Bindings declared on the hidden wrappers are in scope for the copied
+    // resource fragments. Promote them to the synthesized root; a conflicting
+    // redefinition of a prefix already declared at the root cannot be copied
+    // faithfully, so it fails closed instead of silently changing meaning.
+    for (_, bindings) in &hidden_xml {
+        for binding in bindings {
+            let Some(prefix) = binding.prefix() else {
+                continue;
+            };
+            if let Some((_, uri)) = declarations.iter_mut().find(|(p, _)| p == prefix) {
+                if uri != binding.uri() {
+                    return Err(error(
+                        UNSUPPORTED,
+                        format!("hidden resource prefix {prefix:?} is rebound to a different URI"),
+                        empty_span(),
+                    ));
+                }
+            } else {
+                declarations.push((prefix.to_owned(), binding.uri().to_owned()));
+            }
         }
     }
     for (prefix, uri) in [
@@ -484,27 +569,28 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
         ("xlink", XLINK),
         ("xml", XML_NAMESPACE),
     ] {
-        if !declarations.iter().any(|(p, _)| *p == prefix) {
-            declarations.push((prefix, uri));
+        if !declarations.iter().any(|(p, _)| p == prefix) {
+            declarations.push((prefix.to_owned(), uri.to_owned()));
+        }
+    }
+    for uri in &concept_uris {
+        let prefix = &generated_prefixes[uri];
+        if !declarations.iter().any(|(p, _)| p == prefix) {
+            declarations.push((prefix.clone(), uri.clone()));
         }
     }
     for (prefix, uri) in &declarations {
-        let name = if *prefix == "xmlns" {
-            "xmlns".to_owned()
-        } else {
-            format!("xmlns:{prefix}")
-        };
-        synthesized.push_str(&format!(" {name}=\"{}\"", xml_escape(uri)));
+        synthesized.push_str(&format!(" xmlns:{prefix}=\"{}\"", xml_escape(uri)));
     }
     synthesized.push('>');
-    for raw in &hidden_xml {
+    for (raw, _) in &hidden_xml {
         synthesized.push_str(raw);
     }
     for draft in &fact_drafts {
         serialized.push_str(&serialize_fact(
             draft,
             &continuations_by_id,
-            &all_ns,
+            &generated_prefixes,
             &mut chain_memo,
         )?);
     }
@@ -561,17 +647,19 @@ fn continuation_text(
     result
 }
 
-/// Validates an inline `@name` as a lexical `NCName:NCName` QName and resolves
-/// its prefix against the declarations seen in the source document.
+/// Resolves an inline `@name` against the bindings in scope **at that fact's
+/// start tag** and returns `(namespace URI, local name)`.
 ///
 /// The reader has already decoded entity references in attribute values, so
-/// without this check an encoded `<`/`"` could inject markup into the
-/// synthesized instance and bypass `security_check`.
+/// without lexical QName validation an encoded `<`/`"` could inject markup
+/// into the synthesized instance and bypass `security_check`. Returning the
+/// resolved URI (rather than the source prefix) means later sibling prefix
+/// rebinding can never change a fact's concept.
 fn resolve_fact_name(
     name: &str,
     bindings: &[NamespaceBinding],
     span: SourceSpan,
-) -> Result<String, Diagnostic> {
+) -> Result<(String, String), Diagnostic> {
     let (prefix, local) = name.split_once(':').ok_or_else(|| {
         error(
             UNSUPPORTED,
@@ -604,14 +692,35 @@ fn resolve_fact_name(
             span,
         ));
     }
-    Ok(format!("{prefix}:{local}"))
+    Ok((uri.uri().to_owned(), local.to_owned()))
+}
+
+/// Collects the bindings in scope at this point, innermost last. Each scope
+/// frame contributes only the declarations made on its own element.
+fn in_scope_bindings(scopes: &[Scope]) -> Vec<NamespaceBinding> {
+    scopes
+        .iter()
+        .flat_map(|scope| scope.bindings.iter().cloned())
+        .collect()
+}
+
+/// Whether a prefix is already declared at the root or on a hidden wrapper;
+/// generated fact prefixes must avoid all of them.
+fn declarations_prefix_taken(
+    root: &[NamespaceBinding],
+    hidden: &[(String, Vec<NamespaceBinding>)],
+    prefix: &str,
+) -> bool {
+    root.iter()
+        .chain(hidden.iter().flat_map(|(_, bindings)| bindings.iter()))
+        .any(|binding| binding.prefix() == Some(prefix))
 }
 
 /// Converts one inline fact into a serialized `xbrli` item element.
 fn serialize_fact(
     draft: &FactDraft,
     by_id: &HashMap<&str, &ContinuationDraft>,
-    bindings: &[NamespaceBinding],
+    prefixes: &HashMap<String, String>,
     chain_memo: &mut HashMap<String, Result<String, &'static str>>,
 ) -> Result<String, Diagnostic> {
     let start = &draft.start;
@@ -619,7 +728,8 @@ fn serialize_fact(
         .map(collapse)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| error(UNSUPPORTED, "inline fact has no @name", start.span))?;
-    let name = resolve_fact_name(&name, bindings, start.span)?;
+    let (uri, local) = resolve_fact_name(&name, &draft.bindings, start.span)?;
+    let name = format!("{}:{local}", prefixes[&uri]);
     let context_ref = attr(start, "contextRef")
         .map(collapse)
         .filter(|value| !value.is_empty())
@@ -627,7 +737,7 @@ fn serialize_fact(
 
     let mut value = draft.text.clone();
     if draft.kind_is_fraction() {
-        value = transform_numeric(value, start)?;
+        value = transform_numeric(value, start, &draft.bindings)?;
     } else if let Some(first) = &draft.continued_at {
         let extra = continuation_text(first, by_id, chain_memo)
             .map_err(|(rule, message)| error(rule, message, start.span))?;
@@ -672,24 +782,71 @@ impl FactDraft {
     }
 }
 
-/// Applies the documented numeric subset: `ixt:numcomma` (grouping separator
-/// removal), the default no-op format, integer `scale` and `sign="-"`.
-/// Any other format, a fraction format, or a non-integer scale reports
+/// Applies the documented numeric subset: `ixt:numcomma` (comma as the decimal
+/// separator), `ixt:numcommadot` (comma grouping with a dot decimal separator),
+/// the default no-op format, integer `scale` and `sign="-"`. Any other format
+/// (including a prefix not bound to the Inline XBRL Transformation Registry
+/// namespace), a fraction format, or a non-integer scale reports
 /// `xbrl-inline:unsupported`.
-fn transform_numeric(text: String, start: &StartElement) -> Result<String, Diagnostic> {
+///
+/// Transformation Registry 1 (`ixt:numcomma` = `nnnnnnnnn,nn` →
+/// `nnnnnnnnn.nn`, `ixt:numcommadot` = `nnn,nnn,nnn.nn` → `nnnnnnnnn.nn`).
+fn transform_numeric(
+    text: String,
+    start: &StartElement,
+    bindings: &[NamespaceBinding],
+) -> Result<String, Diagnostic> {
     let format = attr(start, "format").map(collapse).unwrap_or_default();
-    if !format.is_empty()
-        && !matches!(
-            format.as_str(),
-            "ixt:no-determined-pattern" | "ixt:numcomma"
-        )
-    {
-        return Err(error(
-            UNSUPPORTED,
-            format!("numeric format {format:?} is not supported in this slice"),
-            start.span,
-        ));
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum NumericFormat {
+        None,
+        CommaDecimal,
+        CommaGrouping,
     }
+    let numeric_format = if format.is_empty() {
+        NumericFormat::None
+    } else {
+        let (prefix, local) = format.split_once(':').ok_or_else(|| {
+            error(
+                UNSUPPORTED,
+                format!("numeric format {format:?} is not a supported QName"),
+                start.span,
+            )
+        })?;
+        if !is_ncname(prefix) || !is_ncname(local) {
+            return Err(error(
+                UNSUPPORTED,
+                format!("numeric format {format:?} is not a supported QName"),
+                start.span,
+            ));
+        }
+        let uri = bindings
+            .iter()
+            .rev()
+            .find(|binding| binding.prefix() == Some(prefix))
+            .map_or("", NamespaceBinding::uri);
+        if uri != IXT {
+            return Err(error(
+                UNSUPPORTED,
+                format!(
+                    "numeric format {format:?} is not in the supported transformation registry"
+                ),
+                start.span,
+            ));
+        }
+        match local {
+            "no-determined-pattern" => NumericFormat::None,
+            "numcomma" => NumericFormat::CommaDecimal,
+            "numcommadot" => NumericFormat::CommaGrouping,
+            _ => {
+                return Err(error(
+                    UNSUPPORTED,
+                    format!("numeric format {format:?} is not supported in this slice"),
+                    start.span,
+                ));
+            }
+        }
+    };
     let scale = match attr(start, "scale").map(collapse) {
         None => 0,
         Some(value) if value.is_empty() => 0,
@@ -725,10 +882,12 @@ fn transform_numeric(text: String, start: &StartElement) -> Result<String, Diagn
             ));
         }
     };
-    let value = if format == "ixt:numcomma" {
-        text.chars().filter(|ch| *ch != ',').collect::<String>()
-    } else {
-        text
+    // Transformation Registry 1: `numcomma` turns the comma into a decimal
+    // point; `numcommadot` removes grouping commas and keeps the dot decimal.
+    let value = match numeric_format {
+        NumericFormat::None => text,
+        NumericFormat::CommaDecimal => text.replace(',', "."),
+        NumericFormat::CommaGrouping => text.chars().filter(|ch| *ch != ',').collect(),
     };
     let trimmed = value.trim();
     let (digits, negative_from_parens) = if trimmed.starts_with('(') && trimmed.ends_with(')') {
@@ -779,7 +938,9 @@ fn transform_numeric(text: String, start: &StartElement) -> Result<String, Diagn
 /// `-99..=99` by [`transform_numeric`], so the result stays small.
 fn apply_scale(value: &str, scale: i32) -> String {
     if scale == 0 {
-        return value.trim_matches('.').to_owned();
+        // Preserve a leading decimal point: ".5" is a valid xs:decimal and
+        // must not be extracted as "5".
+        return value.trim().trim_end_matches('.').to_owned();
     }
     let (whole, fraction) = value.trim().split_once('.').unwrap_or((value.trim(), ""));
     let combined = format!("{whole}{fraction}");

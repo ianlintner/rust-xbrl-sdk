@@ -35,7 +35,7 @@ fn extracts_the_supported_inline_subset_into_an_instance() {
     assert_eq!(revenue.context_ref, "c2");
     assert_eq!(revenue.unit_ref.as_deref(), Some("usd"));
     assert_eq!(revenue.value.as_deref(), Some("123000000"));
-    // `format="ixt:numcomma"` removes the grouping comma and `scale="3"` means
+    // `format="ixt:numcommadot"` removes grouping commas and `scale="3"` means
     // the XBRL fact value is the displayed value × 10^3 (Inline XBRL 1.0 §2.1).
     assert_eq!(revenue.accuracy, Some(Accuracy::Decimals(-3)));
 

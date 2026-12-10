@@ -107,10 +107,14 @@ one-directional and additive: nothing else depends on `xbrl-inline`, and
 constructs (`ix:tuple`, `ix:footnote`, `ix:exclude`, unmapped formats) report
 `xbrl-inline:unsupported`; they are never silently dropped. Before a fact is
 synthesized, its `@name` is checked as a lexical `NCName:NCName` QName and its
-prefix resolved against namespace bindings from the whole document, so decoded
-entities cannot inject markup or bypass the security checks. Numeric scaling is
+prefix resolved against the namespace bindings in scope at that fact's own
+start tag (tracked with a scoped stack), so decoded entities cannot inject
+markup, sibling rebinding cannot change an earlier fact's concept, and inner
+default declarations cannot leak into the synthesized root. Numeric scaling is
 exact string arithmetic with `scale` limited to -99..=99 so no single attribute
-can defeat the shared limits.
+can defeat the shared limits; leading-dot decimals keep their leading zero-less
+form, and `ixt:numcomma`/`ixt:numcommadot` follow Transformation Registry 1 with
+the prefix resolved against its namespace URI.
 
 ## ADR: `xbrl-conformance` runs suites, it does not decide validity
 

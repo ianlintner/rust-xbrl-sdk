@@ -11,7 +11,8 @@
       xmlns:xlink="http://www.w3.org/1999/xlink"
       xmlns:iso="http://www.xbrl.org/2003/iso4217"
       xmlns:ex="http://example.com/taxonomy"
-      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2010-04-20">
 <head><title>Authored inline report</title></head>
 <body>
   <ix:header>
@@ -34,7 +35,7 @@
   </ix:header>
   <p>Revenue was
     <ix:nonFraction name="ex:Revenue" contextRef="c2" unitRef="usd" decimals="-3"
-                    scale="3" format="ixt:numcomma">123,000</ix:nonFraction>.
+                    scale="3" format="ixt:numcommadot">123,000</ix:nonFraction>.
   </p>
   <p>Expenses:
     <ix:nonFraction name="ex:Expenses" contextRef="c1" unitRef="usd" decimals="0"
