@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository from Inline XBRL 1.0 REC 2010-04-20
+     (corrected errata 2011-08-17) §§2–5 and XML Namespaces 1.0 §3.
+     Proves that a prefix declared on an inner inline element is resolved
+     instead of being dropped. No official conformance content is copied. -->
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:xbrli="http://www.xbrl.org/2003/instance"
+      xmlns:link="http://www.xbrl.org/2003/linkbase"
+      xmlns:xlink="http://www.w3.org/1999/xlink"
+      xmlns:iso="http://www.xbrl.org/2003/iso4217"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<head><title>Inner namespace declaration</title></head>
+<body>
+  <ix:header>
+    <ix:hidden>
+      <ix:references xmlns:link2="http://www.xbrl.org/2003/linkbase">
+        <link2:schemaRef id="schema-1" xlink:type="simple" xlink:href="example.xsd"/>
+      </ix:references>
+      <ix:resources xmlns:xbrli2="http://www.xbrl.org/2003/instance"
+                    xmlns:iso2="http://www.xbrl.org/2003/iso4217">
+        <xbrli2:context id="c1">
+          <xbrli2:entity><xbrli2:identifier scheme="http://example.com/entity">ACME</xbrli2:identifier></xbrli2:entity>
+          <xbrli2:period><xbrli2:instant>2025-12-31</xbrli2:instant></xbrli2:period>
+        </xbrli2:context>
+        <xbrli2:unit id="usd"><xbrli2:measure>iso2:USD</xbrli2:measure></xbrli2:unit>
+      </ix:resources>
+    </ix:hidden>
+  </ix:header>
+  <p xmlns:ex2="http://example.com/taxonomy">Revenue:
+    <ix:nonFraction name="ex2:Revenue" contextRef="c1" unitRef="usd"
+                    decimals="0" scale="2">12.34</ix:nonFraction>
+  </p>
+</body>
+</html>

@@ -24,6 +24,7 @@ use std::io::{Cursor, Read};
 
 use xbrl_core::diagnostic::{Diagnostic, RuleId, Severity, SourceSpan};
 use xbrl_core::instance::Instance;
+use xbrl_core::qname::is_ncname;
 use xbrl_xml::instance::parse_instance;
 use xbrl_xml::limits::Limits;
 use xbrl_xml::reader::{NamespaceBinding, StartElement, XmlEvent, XmlReader};
@@ -138,13 +139,29 @@ fn security_check(start: &StartElement) -> Result<(), Diagnostic> {
             continue;
         }
         let value = collapse(&attribute.value);
-        // A URI is remote when it has a non-`file` scheme or is
-        // protocol-relative. Relative and `file:` references stay local.
-        let remote = match value.split_once("://") {
-            Some((scheme, _)) => !scheme.eq_ignore_ascii_case("file"),
-            None => value.starts_with("//"),
+        // RFC 3986 §3.1: a scheme is ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
+        // followed by ':'. Any scheme other than the local `file:` is remote,
+        // as is a protocol-relative reference. This also catches `data:`,
+        // `javascript:` and the malformed `http:host` form.
+        let (scheme, _) = match value.split_once(':') {
+            Some(pair) => pair,
+            None => {
+                if value.starts_with("//") {
+                    return Err(error(
+                        REMOTE_REFERENCE,
+                        format!("remote reference in @{name} is not loaded"),
+                        start.span,
+                    ));
+                }
+                continue;
+            }
         };
-        if remote {
+        let is_scheme = !scheme.is_empty()
+            && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'));
+        if is_scheme && !scheme.eq_ignore_ascii_case("file") {
             return Err(error(
                 REMOTE_REFERENCE,
                 format!("remote reference in @{name} is not loaded"),
@@ -247,7 +264,10 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
     let mut reader = XmlReader::new(Cursor::new(bytes.clone()), limits.clone());
     let mut elements = 0u32;
     let mut depth = 0usize;
-    let mut root_ns: Vec<NamespaceBinding> = Vec::new();
+    // All declarations in document order, root first. Later declarations of
+    // the same prefix shadow earlier ones, matching XML namespace scope for
+    // the facts copied out of the document (Namespaces in XML §3).
+    let mut all_ns: Vec<NamespaceBinding> = Vec::new();
     let mut hidden_depth: Option<usize> = None;
     let mut active: Option<Active> = None;
     let mut hidden_xml: Vec<String> = Vec::new();
@@ -274,8 +294,13 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
                             start.span,
                         ));
                     }
-                    root_ns = start.namespaces.clone();
+                    all_ns.extend(start.namespaces.iter().cloned());
                     continue;
+                }
+                // Inner declarations are in scope for facts below this point.
+                // The reader has already bound them on the element names.
+                if !start.namespaces.is_empty() {
+                    all_ns.extend(start.namespaces.iter().cloned());
                 }
                 security_check(&start)?;
                 if is_ix(&start, "tuple") || is_ix(&start, "footnote") || is_ix(&start, "exclude") {
@@ -423,36 +448,59 @@ pub fn extract_inline<R: Read>(source: R, options: ExtractOptions) -> Result<Ins
         }
     }
 
+    // Resolve each chain once, not once per fact that points into it.
+    // `String` values are the joined continuation text; `&'static str` values
+    // are rule ids for chains that failed to resolve.
+    let mut chain_memo: HashMap<String, Result<String, &'static str>> = HashMap::new();
+    let mut serialized = String::new();
     let mut synthesized = String::new();
     synthesized.push_str("<xbrli:xbrl");
-    for binding in &root_ns {
-        let prefix = binding
-            .prefix()
-            .map_or("xmlns".to_owned(), |p| format!("xmlns:{p}"));
-        synthesized.push_str(&format!(" {}=\"{}\"", prefix, xml_escape(binding.uri())));
-    }
     // Declarations for the namespaces used by the synthesized facts and the
-    // copied hidden resources, unless the root already binds them.
+    // copied hidden resources, including those made on inner elements. A
+    // later declaration of a prefix shadows an earlier one.
+    let mut declarations: Vec<(&str, &str)> = Vec::new();
+    for binding in &all_ns {
+        if let Some(prefix) = binding.prefix() {
+            declarations.retain(|(existing, _)| *existing != prefix);
+            declarations.push((prefix, binding.uri()));
+        } else if !declarations
+            .iter()
+            .any(|(p, u)| *p == "xmlns" && *u == binding.uri())
+        {
+            declarations.push(("xmlns", binding.uri()));
+        }
+    }
     for (prefix, uri) in [
         ("xbrli", XBRL_INSTANCE),
         ("link", XBRL_LINKBASE),
         ("xlink", XLINK),
         ("xml", XML_NAMESPACE),
     ] {
-        let already = root_ns
-            .iter()
-            .any(|b| b.prefix() == Some(prefix) || b.prefix().is_none() && b.uri() == uri);
-        if !already {
-            synthesized.push_str(&format!(" xmlns:{prefix}=\"{uri}\""));
+        if !declarations.iter().any(|(p, _)| *p == prefix) {
+            declarations.push((prefix, uri));
         }
+    }
+    for (prefix, uri) in &declarations {
+        let name = if *prefix == "xmlns" {
+            "xmlns".to_owned()
+        } else {
+            format!("xmlns:{prefix}")
+        };
+        synthesized.push_str(&format!(" {name}=\"{}\"", xml_escape(uri)));
     }
     synthesized.push('>');
     for raw in &hidden_xml {
         synthesized.push_str(raw);
     }
     for draft in &fact_drafts {
-        synthesized.push_str(&serialize_fact(draft, &continuations_by_id)?);
+        serialized.push_str(&serialize_fact(
+            draft,
+            &continuations_by_id,
+            &all_ns,
+            &mut chain_memo,
+        )?);
     }
+    synthesized.push_str(&serialized);
     synthesized.push_str("</xbrli:xbrl>");
 
     parse_instance(Cursor::new(synthesized.into_bytes()), limits)
@@ -464,47 +512,109 @@ impl ContinuationDraft {
     }
 }
 
-/// Resolves a continuation chain and appends its text to the fact's text.
+/// Resolves a continuation chain once per distinct head id and appends its
+/// text to the fact's text. Memoization means N facts sharing a chain cost
+/// O(N + chain length), not O(N × chain length); duplicate ids were already
+/// rejected before this point.
 fn continuation_text(
     first: &str,
     by_id: &HashMap<&str, &ContinuationDraft>,
-    start_span: SourceSpan,
-) -> Result<String, Diagnostic> {
+    memo: &mut HashMap<String, Result<String, &'static str>>,
+) -> Result<String, (&'static str, String)> {
+    if let Some(cached) = memo.get(first) {
+        return cached
+            .clone()
+            .map_err(|rule| (rule, format!("broken ix:continuation chain from {first}")));
+    }
     let mut out = String::new();
     let mut current = Some(first);
     let mut visited = HashSet::new();
-    while let Some(id) = current {
-        if !visited.insert(id) {
-            return Err(error(
-                CONTINUATION_CYCLE,
-                format!("ix:continuation cycle through id {id}"),
-                start_span,
-            ));
+    let result: Result<String, (&'static str, String)> = (|| {
+        while let Some(id) = current {
+            if !visited.insert(id) {
+                return Err((
+                    CONTINUATION_CYCLE,
+                    format!("ix:continuation cycle through id {id}"),
+                ));
+            }
+            let Some(next) = by_id.get(id) else {
+                return Err((
+                    CONTINUATION_BROKEN,
+                    format!("missing ix:continuation target {id}"),
+                ));
+            };
+            out.push(' ');
+            out.push_str(&next.text);
+            current = next.continued_at.as_deref();
         }
-        let Some(next) = by_id.get(id) else {
-            return Err(error(
-                CONTINUATION_BROKEN,
-                format!("missing ix:continuation target {id}"),
-                start_span,
-            ));
-        };
-        out.push(' ');
-        out.push_str(&next.text);
-        current = next.continued_at.as_deref();
+        Ok(out)
+    })();
+    memo.insert(
+        first.to_owned(),
+        result.as_ref().map(Clone::clone).map_err(|(rule, _)| *rule),
+    );
+    result
+}
+
+/// Validates an inline `@name` as a lexical `NCName:NCName` QName and resolves
+/// its prefix against the declarations seen in the source document.
+///
+/// The reader has already decoded entity references in attribute values, so
+/// without this check an encoded `<`/`"` could inject markup into the
+/// synthesized instance and bypass `security_check`.
+fn resolve_fact_name(
+    name: &str,
+    bindings: &[NamespaceBinding],
+    span: SourceSpan,
+) -> Result<String, Diagnostic> {
+    let (prefix, local) = name.split_once(':').ok_or_else(|| {
+        error(
+            UNSUPPORTED,
+            format!("inline fact name {name:?} is not a prefixed QName"),
+            span,
+        )
+    })?;
+    if !is_ncname(prefix) || !is_ncname(local) {
+        return Err(error(
+            UNSUPPORTED,
+            format!("inline fact name {name:?} is not a valid QName"),
+            span,
+        ));
     }
-    Ok(out)
+    let uri = bindings
+        .iter()
+        .rev()
+        .find(|binding| binding.prefix() == Some(prefix))
+        .ok_or_else(|| {
+            error(
+                UNSUPPORTED,
+                format!("inline fact name {name:?} has an unbound prefix"),
+                span,
+            )
+        })?;
+    if uri.uri().is_empty() {
+        return Err(error(
+            UNSUPPORTED,
+            format!("inline fact name {name:?} resolves to an empty namespace"),
+            span,
+        ));
+    }
+    Ok(format!("{prefix}:{local}"))
 }
 
 /// Converts one inline fact into a serialized `xbrli` item element.
 fn serialize_fact(
     draft: &FactDraft,
     by_id: &HashMap<&str, &ContinuationDraft>,
+    bindings: &[NamespaceBinding],
+    chain_memo: &mut HashMap<String, Result<String, &'static str>>,
 ) -> Result<String, Diagnostic> {
     let start = &draft.start;
     let name = attr(start, "name")
         .map(collapse)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| error(UNSUPPORTED, "inline fact has no @name", start.span))?;
+    let name = resolve_fact_name(&name, bindings, start.span)?;
     let context_ref = attr(start, "contextRef")
         .map(collapse)
         .filter(|value| !value.is_empty())
@@ -514,7 +624,9 @@ fn serialize_fact(
     if draft.kind_is_fraction() {
         value = transform_numeric(value, start)?;
     } else if let Some(first) = &draft.continued_at {
-        value.push_str(&continuation_text(first, by_id, start.span)?);
+        let extra = continuation_text(first, by_id, chain_memo)
+            .map_err(|(rule, message)| error(rule, message, start.span))?;
+        value.push_str(&extra);
     }
     value = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if value.is_empty() {
@@ -576,13 +688,26 @@ fn transform_numeric(text: String, start: &StartElement) -> Result<String, Diagn
     let scale = match attr(start, "scale").map(collapse) {
         None => 0,
         Some(value) if value.is_empty() => 0,
-        Some(value) => value.parse::<i32>().map_err(|_| {
-            error(
-                UNSUPPORTED,
-                format!("scale {value:?} is not a supported integer"),
-                start.span,
-            )
-        })?,
+        Some(value) => {
+            let parsed = value.parse::<i32>().map_err(|_| {
+                error(
+                    UNSUPPORTED,
+                    format!("scale {value:?} is not a supported integer"),
+                    start.span,
+                )
+            })?;
+            // Inline XBRL defines scale as an integer exponent. This slice
+            // deliberately supports -99..=99: a wider exponent would let one
+            // small attribute allocate an unbounded result string.
+            if !(-99..=99).contains(&parsed) {
+                return Err(error(
+                    UNSUPPORTED,
+                    format!("scale {parsed} is outside the supported -99..99 range"),
+                    start.span,
+                ));
+            }
+            parsed
+        }
     };
     let negative = match attr(start, "sign").map(collapse).as_deref() {
         None | Some("") | Some("+") => false,
@@ -601,42 +726,69 @@ fn transform_numeric(text: String, start: &StartElement) -> Result<String, Diagn
         text
     };
     let trimmed = value.trim();
-    let (mut value, negative_from_parens) = if trimmed.starts_with('(') && trimmed.ends_with(')') {
-        (trimmed[1..trimmed.len() - 1].to_owned(), true)
+    let (digits, negative_from_parens) = if trimmed.starts_with('(') && trimmed.ends_with(')') {
+        (trimmed[1..trimmed.len() - 1].trim(), true)
     } else {
-        (trimmed.to_owned(), false)
+        (trimmed, false)
     };
+    // Only the plain decimal lexical form is in this slice's supported
+    // subset. Reject signs embedded in the text so they cannot combine with
+    // `sign="-"`, and reject parentheses outside the spec's numeric forms.
+    let unsigned = digits.strip_prefix('+').unwrap_or(digits);
+    let numeric = !unsigned.is_empty()
+        && unsigned.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+        && unsigned.chars().filter(|ch| *ch == '.').count() <= 1
+        && unsigned
+            .trim_matches('.')
+            .chars()
+            .any(|ch| ch.is_ascii_digit());
+    if !numeric {
+        return Err(error(
+            UNSUPPORTED,
+            format!("displayed value {trimmed:?} is not a supported decimal number"),
+            start.span,
+        ));
+    }
+    if negative_from_parens && attr(start, "sign").is_some() {
+        return Err(error(
+            UNSUPPORTED,
+            "parenthesised negativity combined with @sign is not supported",
+            start.span,
+        ));
+    }
     let negative = negative || negative_from_parens;
 
-    // Apply `scale`: the displayed digits are the fact value multiplied by
-    // 10^scale, so the fact value shifts the decimal point left by `scale`.
-    value = apply_scale(&value, scale);
-    if negative && !value.starts_with('-') {
-        value = format!("-{value}");
+    // Inline XBRL 1.0 §2.1: the XBRL fact value is the displayed value
+    // multiplied by 10^scale. A positive scale appends zeroes (shifts the
+    // decimal point right); a negative scale shifts it left.
+    let value = apply_scale(unsigned, scale);
+    if negative && value != "0" {
+        Ok(format!("-{value}"))
+    } else {
+        Ok(value)
     }
-    Ok(value.trim().to_owned())
 }
 
-/// Moves the decimal point `scale` places to the left (positive scale) or
-/// right (negative scale) without rounding or floating-point arithmetic.
+/// Multiplies the displayed decimal by `10^scale` using exact string
+/// arithmetic: no rounding and no floating point. `scale` is bounded to
+/// `-99..=99` by [`transform_numeric`], so the result stays small.
 fn apply_scale(value: &str, scale: i32) -> String {
     if scale == 0 {
-        return value.trim().to_owned();
+        return value.trim_matches('.').to_owned();
     }
-    let (sign, digits) = value
-        .strip_prefix('-')
-        .map_or((false, value.trim()), |rest| (true, rest));
-    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    let mut combined = format!("{whole}{fraction}");
-    let point = whole.len() as i32 - scale;
+    let (whole, fraction) = value.trim().split_once('.').unwrap_or((value.trim(), ""));
+    let combined = format!("{whole}{fraction}");
+    let point = whole.len() as i32 + scale;
     let mut out = if point <= 0 {
         format!("0.{}{}", "0".repeat((-point) as usize), combined)
     } else if point as usize >= combined.len() {
-        combined.push_str(&"0".repeat(point as usize - combined.len()));
-        combined
+        let mut digits = combined;
+        digits.push_str(&"0".repeat(point as usize - digits.len()));
+        digits
     } else {
-        combined.insert(point as usize, '.');
-        combined
+        let mut digits = combined;
+        digits.insert(point as usize, '.');
+        digits
     };
     while out.contains('.') && out.ends_with('0') {
         out.pop();
@@ -644,11 +796,7 @@ fn apply_scale(value: &str, scale: i32) -> String {
     if out.ends_with('.') {
         out.pop();
     }
-    if sign && out != "0" {
-        format!("-{out}")
-    } else {
-        out
-    }
+    out
 }
 
 fn is_ix_end(end: &xbrl_xml::reader::EndElement, local: &str) -> bool {

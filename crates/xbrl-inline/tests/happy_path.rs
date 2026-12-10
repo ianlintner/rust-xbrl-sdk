@@ -34,14 +34,14 @@ fn extracts_the_supported_inline_subset_into_an_instance() {
     assert_eq!(revenue.concept.local_name(), "Revenue");
     assert_eq!(revenue.context_ref, "c2");
     assert_eq!(revenue.unit_ref.as_deref(), Some("usd"));
-    assert_eq!(revenue.value.as_deref(), Some("123"));
+    assert_eq!(revenue.value.as_deref(), Some("123000000"));
     // `format="ixt:numcomma"` removes the grouping comma and `scale="3"` means
-    // the displayed value is the fact value × 10^3, so the fact value is 123.
+    // the XBRL fact value is the displayed value × 10^3 (Inline XBRL 1.0 §2.1).
     assert_eq!(revenue.accuracy, Some(Accuracy::Decimals(-3)));
 
     let assets = &instance.facts[1];
     assert_eq!(assets.concept.local_name(), "Expenses");
-    // Parentheses and sign="-" both convey negativity; the fact is -10.
+    // `sign="-"` conveys negativity; parentheses are outside this slice.
     assert_eq!(assets.value.as_deref(), Some("-10"));
     assert_eq!(assets.accuracy, Some(Accuracy::Decimals(0)));
 
