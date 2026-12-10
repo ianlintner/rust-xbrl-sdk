@@ -54,6 +54,26 @@ impl Format {
     }
 }
 
+/// Which instance syntax the input file uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    /// XBRL 2.1 XML instance (`xbrli:xbrl`), the default.
+    Xml,
+    /// Inline XBRL XHTML document, extracted with `xbrl-inline`.
+    Inline,
+}
+
+impl InputKind {
+    /// Stable flag value accepted by `--input-kind`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Xml => "xml",
+            Self::Inline => "inline",
+        }
+    }
+}
+
 /// Arguments shared by every subcommand that reads an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceArgs {
@@ -61,6 +81,8 @@ pub struct InstanceArgs {
     pub path: String,
     /// Emit the versioned JSON envelope instead of human-readable output.
     pub json: bool,
+    /// Syntax of the input document.
+    pub input_kind: InputKind,
 }
 
 /// DTS location required for concept-aware validation and for rendering.
@@ -82,6 +104,8 @@ pub struct ValidateArgs {
     pub dts: Option<DtsArgs>,
     /// Emit the versioned JSON envelope instead of human-readable output.
     pub json: bool,
+    /// Syntax of the input document.
+    pub input_kind: InputKind,
 }
 
 /// Arguments of `xbrl render`.
@@ -95,6 +119,8 @@ pub struct RenderArgs {
     pub format: Format,
     /// Emit the versioned JSON envelope instead of raw rendered output.
     pub json: bool,
+    /// Syntax of the input document.
+    pub input_kind: InputKind,
 }
 
 /// Arguments of `xbrl conformance`.
@@ -144,6 +170,7 @@ where
     let mut entry: Option<String> = None;
     let mut format: Option<String> = None;
     let mut suite: Option<String> = None;
+    let mut input_kind: Option<String> = None;
 
     let mut iter = args.into_iter();
     while let Some(argument) = iter.next() {
@@ -152,7 +179,7 @@ where
             "--json" => json = true,
             "-h" | "--help" => help = true,
             "-V" | "--version" => version = true,
-            "--dts" | "--entry" | "--format" | "--suite" => {
+            "--dts" | "--entry" | "--format" | "--suite" | "--input-kind" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("`{arg}` requires a value"))?;
@@ -161,6 +188,7 @@ where
                     "--dts" => dts = Some(value),
                     "--entry" => entry = Some(value),
                     "--suite" => suite = Some(value),
+                    "--input-kind" => input_kind = Some(value),
                     // `--format` matched by the outer pattern.
                     _ => format = Some(value),
                 }
@@ -215,6 +243,9 @@ where
         if format.is_some() {
             return Err("`--format` is not valid for `conformance`".to_owned());
         }
+        if input_kind.is_some() {
+            return Err("`--input-kind` is not valid for `conformance`".to_owned());
+        }
         return conformance_args(suite, positional, json);
     }
     if suite.is_some() {
@@ -253,6 +284,16 @@ where
         return Err(format!("unexpected argument `{extra}`"));
     }
 
+    let kind = match input_kind.as_deref() {
+        None | Some("xml") => InputKind::Xml,
+        Some("inline") => InputKind::Inline,
+        Some(other) => {
+            return Err(format!(
+                "unsupported input kind `{other}`; expected xml or inline"
+            ));
+        }
+    };
+
     let parsed_format = match format.as_deref() {
         None | Some("text") => Format::Text,
         Some("html") => Format::Html,
@@ -261,11 +302,16 @@ where
     };
 
     match name.as_str() {
-        "parse" => Ok(Command::Parse(InstanceArgs { path, json })),
+        "parse" => Ok(Command::Parse(InstanceArgs {
+            path,
+            json,
+            input_kind: kind,
+        })),
         "validate" => Ok(Command::Validate(ValidateArgs {
             path,
             dts: dts.zip(entry).map(|(root, entry)| DtsArgs { root, entry }),
             json,
+            input_kind: kind,
         })),
         // Checked against COMMANDS above.
         _ => {
@@ -277,6 +323,7 @@ where
                 dts,
                 format: parsed_format,
                 json,
+                input_kind: kind,
             }))
         }
     }
@@ -337,20 +384,23 @@ pub fn help(topic: Option<Topic>) -> String {
     };
     let (usage, options) = match topic {
         Topic::Parse => (
-            "xbrl parse [--json] <INSTANCE>",
-            "  --json          Emit the JSON result envelope instead of a summary\n",
+            "xbrl parse [--json] [--input-kind xml|inline] <INSTANCE>",
+            "  --json          Emit the JSON result envelope instead of a summary\n\
+             \x20 --input-kind K  Input syntax: xml (default) or inline (iXBRL XHTML)\n",
         ),
         Topic::Validate => (
-            "xbrl validate [--json] [--dts <DIR> --entry <REF>] <INSTANCE>",
+            "xbrl validate [--json] [--input-kind xml|inline] [--dts <DIR> --entry <REF>] <INSTANCE>",
             "  --dts <DIR>     Local DTS resolver root (no network access)\n\
              \x20 --entry <REF>   Entry schema path relative to <DIR>\n\
+             \x20 --input-kind K  Input syntax: xml (default) or inline (iXBRL XHTML)\n\
              \x20 --json          Emit the JSON result envelope instead of diagnostics\n",
         ),
         Topic::Render => (
-            "xbrl render [--json] --dts <DIR> --entry <REF> [--format text|html|csv] <INSTANCE>",
+            "xbrl render [--json] [--input-kind xml|inline] --dts <DIR> --entry <REF> [--format text|html|csv] <INSTANCE>",
             "  --dts <DIR>     Local DTS resolver root (required, no network access)\n\
              \x20 --entry <REF>   Entry schema path relative to <DIR> (required)\n\
              \x20 --format FMT    text (default), html or csv\n\
+             \x20 --input-kind K  Input syntax: xml (default) or inline (iXBRL XHTML)\n\
              \x20 --json          Wrap the rendered output in the JSON result envelope\n",
         ),
         Topic::Conformance => (

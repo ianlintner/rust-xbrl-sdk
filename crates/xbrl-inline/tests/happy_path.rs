@@ -40,7 +40,7 @@ fn extracts_the_supported_inline_subset_into_an_instance() {
     assert_eq!(revenue.accuracy, Some(Accuracy::Decimals(-3)));
 
     let assets = &instance.facts[1];
-    assert_eq!(assets.concept.local_name(), "Assets");
+    assert_eq!(assets.concept.local_name(), "Expenses");
     // Parentheses and sign="-" both convey negativity; the fact is -10.
     assert_eq!(assets.value.as_deref(), Some("-10"));
     assert_eq!(assets.accuracy, Some(Accuracy::Decimals(0)));

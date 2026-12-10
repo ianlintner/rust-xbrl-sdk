@@ -3,7 +3,7 @@
 //! Usage errors are values, not process exits: `run` captures them so the
 //! binary, integration tests and future library callers see identical text.
 
-use xbrl_cli::args::{Command, Format, Topic, parse_args};
+use xbrl_cli::args::{Command, Format, InputKind, Topic, parse_args};
 
 fn ok(args: &[&str]) -> Command {
     parse_args(args.iter().copied()).unwrap_or_else(|error| panic!("{args:?}: {error}"))
@@ -40,6 +40,7 @@ fn parse_takes_one_instance_and_optional_global_json() {
         Command::Parse(xbrl_cli::args::InstanceArgs {
             path: "instance.xbrl".to_owned(),
             json: false,
+            input_kind: InputKind::Xml,
         })
     );
     assert_eq!(
@@ -47,6 +48,7 @@ fn parse_takes_one_instance_and_optional_global_json() {
         Command::Parse(xbrl_cli::args::InstanceArgs {
             path: "instance.xbrl".to_owned(),
             json: true,
+            input_kind: InputKind::Xml,
         })
     );
     assert_eq!(
@@ -54,6 +56,7 @@ fn parse_takes_one_instance_and_optional_global_json() {
         Command::Parse(xbrl_cli::args::InstanceArgs {
             path: "instance.xbrl".to_owned(),
             json: true,
+            input_kind: InputKind::Xml,
         })
     );
 }
@@ -66,6 +69,7 @@ fn validate_accepts_an_optional_dts_pair() {
             path: "instance.xbrl".to_owned(),
             dts: None,
             json: false,
+            input_kind: InputKind::Xml,
         })
     );
     let parsed = ok(&[
