@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository from Inline XBRL 1.0 REC 2010-04-20 §4.3.
+     Two continuations point at each other, so the chain never terminates:
+     extraction fails closed with xbrl-inline:continuation-cycle. -->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:ex="http://example.com/taxonomy">
+<head><title>Cyclic continuation</title></head><body>
+  <p><ix:nonNumeric name="ex:Notes" contextRef="c1" continuedAt="a">first</ix:nonNumeric></p>
+  <ix:continuation id="a" continuedAt="b">second</ix:continuation>
+  <ix:continuation id="b" continuedAt="a">third</ix:continuation>
+</body></html>
