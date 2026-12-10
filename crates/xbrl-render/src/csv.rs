@@ -46,6 +46,12 @@ pub fn render_csv(report: &Report) -> String {
         &mut out,
         std::iter::once("Depth".to_owned()).chain(report.table.headers.iter().map(|h| field(h))),
     );
+    if report.table.axes.iter().any(|axis| !axis.is_empty()) {
+        record(
+            &mut out,
+            std::iter::once("Axes".to_owned()).chain(report.table.axes.iter().map(|a| field(a))),
+        );
+    }
     for row in &report.table.rows {
         record(
             &mut out,

@@ -285,6 +285,7 @@ pub(crate) fn render(args: RenderArgs) -> CommandResult {
             relationships: dts.relationships(),
             labels: dts.all_labels(),
             concepts: dts.concepts(),
+            dimensions: Some(dts.dimensions()),
         },
         &RenderOptions::default(),
     );

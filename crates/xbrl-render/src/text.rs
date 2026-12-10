@@ -25,6 +25,9 @@ pub(crate) fn flatten(s: &str) -> String {
 
 fn lines(table: &Table) -> Vec<Vec<String>> {
     let mut all = vec![table.headers.iter().map(|h| flatten(h)).collect::<Vec<_>>()];
+    if table.axes.iter().any(|axis| !axis.is_empty()) {
+        all.push(table.axes.iter().map(|axis| flatten(axis)).collect());
+    }
     for row in &table.rows {
         let mut cells: Vec<String> = row.cells.iter().map(|c| flatten(&c.text)).collect();
         if let Some(first) = cells.first_mut() {

@@ -126,6 +126,7 @@ fn render(
             relationships: rels,
             labels,
             concepts,
+            dimensions: None,
         },
         opts,
     )

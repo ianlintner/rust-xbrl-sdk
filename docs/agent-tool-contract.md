@@ -17,7 +17,7 @@ A breaking change to field names or vocabulary requires a new schema id.
 | --- | --- | --- |
 | parse | `xbrl --json parse INSTANCE` | Typed-model counts; parse failures as diagnostics |
 | validate | `xbrl --json validate INSTANCE [--dts DIR --entry REF]` | Rule engine in `xbrl-validate` |
-| render | `xbrl --json render INSTANCE --dts DIR --entry REF [--format text\|html\|csv]` | Presentation tables from the typed model |
+| render | `xbrl --json render INSTANCE --dts DIR --entry REF [--format text\|html\|csv]` | Presentation tables from the typed model; resolvable dimensional contexts get an axis row, unresolvable ones an explicit unsupported cell |
 | conformance | `xbrl --json conformance --suite DIR` | Per-variation outcomes for a local, already-unpacked suite directory (`testcases.xml`); counts and one entry per case |
 
 `--json` may appear anywhere. All paths are local; `--dts` is a local directory
@@ -88,6 +88,9 @@ errored case (so the envelope is internally consistent when `status` is
 
 Resource limits live in the SDK (`xbrl-xml` `Limits`, DTS limits, validation
 limits); the CLI exposes no flag to raise them. Out of scope: AI verdicts, online
-services, UI, Arelle/Python runtime, SEC/ESMA certification, inline XBRL, and
-dimensional rendering (reported as `[unsupported: dimensional context]`).
+services, UI, Arelle/Python runtime, SEC/ESMA certification, inline XBRL and
+Table Linkbase. With a DTS, `render` lays out resolvable `all` hypercube axes;
+a context whose dimensions cannot be resolved stays an explicit
+`[unsupported: dimensional context]` cell, never a silently dropped column.
+Rendering is not a validity verdict: use `validate` for rule findings.
 The Rust walkthrough is `cargo run -p xbrl-cli --example sdk_walkthrough`.

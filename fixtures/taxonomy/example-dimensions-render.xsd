@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository. Rendering-only entry schema: it reuses the
+     authored dimensional definitions and adds an authored presentation network
+     for the two primary items (XBRL 2.1 §5.2.4). No external content. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/dimensions"
+           elementFormDefault="qualified"
+           id="example-dimensions-render-schema">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="example-dimensions-presentation.xml" xlink:role="http://www.xbrl.org/2003/role/presentationLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:include schemaLocation="example-dimensions.xsd"/>
+</xs:schema>

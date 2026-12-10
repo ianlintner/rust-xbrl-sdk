@@ -45,6 +45,7 @@ fn example_taxonomy_and_instance_match_goldens() {
             relationships: dts.relationships(),
             labels: dts.all_labels(),
             concepts: dts.concepts(),
+            dimensions: Some(dts.dimensions()),
         },
         &RenderOptions::default(),
     );
@@ -52,4 +53,79 @@ fn example_taxonomy_and_instance_match_goldens() {
     check("example.txt", &render_text(&reports));
     check("example.html", &render_html(&reports));
     check("example.csv", &render_csv(&reports[0]));
+}
+
+fn dimensional_case(instance_name: &str, golden: &str) {
+    let instance = parse_instance(
+        File::open(fixtures().join("instance").join(instance_name)).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    let dts = DtsBuilder::new(fixtures().join("taxonomy"))
+        .unwrap()
+        .discover("example-dimensions-render.xsd")
+        .unwrap();
+    let reports = build_reports(
+        &RenderInput {
+            instance: &instance,
+            relationships: dts.relationships(),
+            labels: dts.all_labels(),
+            concepts: dts.concepts(),
+            dimensions: Some(dts.dimensions()),
+        },
+        &RenderOptions::default(),
+    );
+    let text = render_text(&reports);
+    let html = render_html(&reports);
+    let csv = render_csv(&reports[0]);
+    assert!(
+        !text.contains("[unsupported: dimensional context]"),
+        "{golden}"
+    );
+    check(golden, &text);
+    check(&golden.replace(".txt", ".html"), &html);
+    check(&golden.replace(".txt", ".csv"), &csv);
+}
+
+#[test]
+fn explicit_dimension_goldens() {
+    dimensional_case(
+        "dimensional-render-explicit.xml",
+        "dimensional-explicit.txt",
+    );
+}
+
+#[test]
+fn typed_dimension_goldens() {
+    dimensional_case("dimensional-render-typed.xml", "dimensional-typed.txt");
+}
+
+/// A context whose dimension is undeclared in the DTS is never silently
+/// rendered as a plain column; the explicit unsupported state stays.
+#[test]
+fn unresolved_dimension_keeps_unsupported_state() {
+    let instance = parse_instance(
+        File::open(fixtures().join("instance/dimensional-invalid-undeclared.xml")).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    let dts = DtsBuilder::new(fixtures().join("taxonomy"))
+        .unwrap()
+        .discover("example-dimensions-render.xsd")
+        .unwrap();
+    let reports = build_reports(
+        &RenderInput {
+            instance: &instance,
+            relationships: dts.relationships(),
+            labels: dts.all_labels(),
+            concepts: dts.concepts(),
+            dimensions: Some(dts.dimensions()),
+        },
+        &RenderOptions::default(),
+    );
+    let text = render_text(&reports);
+    assert!(
+        text.contains("[unsupported: dimensional context]"),
+        "undeclared dimension must fail closed: {text}"
+    );
 }
