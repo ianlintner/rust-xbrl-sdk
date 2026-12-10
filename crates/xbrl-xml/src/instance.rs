@@ -2,7 +2,9 @@
 //!
 //! Only direct item facts are supported. Tuples, footnotes, linkbase/role refs
 //! and fraction content fail closed until their semantics are implemented.
-//! Segment/scenario extension trees are preserved without DTS interpretation.
+//! Segment/scenario extension trees are preserved; `xbrldi` member elements
+//! among them are additionally typed into [`Context::dimensions`] without
+//! deciding dimensional validity (XBRL Dimensions 1.0 §2.1.3).
 //! No taxonomy is loaded and extraction never asserts validity.
 //! Specification: XBRL 2.1 REC 2003-12-31, errata 2013-02-20, §§4.1–4.8;
 //! lexical forms follow XML Schema 1.0 Part 2.
@@ -37,8 +39,8 @@ use std::io::Read;
 use std::sync::Arc;
 use xbrl_core::diagnostic::{Diagnostic, RuleId, Severity, SourceSpan};
 use xbrl_core::instance::{
-    Accuracy, Context, Entity, ExtensionNode, Fact, Instance, NamespaceScope, Period, SchemaRef,
-    Unit, UnitMeasures,
+    Accuracy, Context, ContextPart, DimensionalAspect, DimensionalMember, Entity, ExtensionNode,
+    Fact, Instance, NamespaceScope, Period, SchemaRef, Unit, UnitMeasures, XBRL_DI,
 };
 
 use xbrl_core::namespaces::{XBRL_INSTANCE, XBRL_LINKBASE, XLINK};
@@ -55,6 +57,11 @@ pub const INVALID_ROOT: &str = "xbrl-instance:invalid-root";
 pub const INVALID_STRUCTURE: &str = "xbrl-instance:invalid-structure";
 /// A QName-valued measure has an unbound prefix or no representable namespace.
 pub const INVALID_MEASURE: &str = "xbrl-instance:invalid-measure";
+/// An `xbrldi` dimensional member is malformed: bad element content, a missing
+/// or unbound `dimension` QName, or a dimension stated twice in one context
+/// (XBRL Dimensions 1.0 §§2.1.3, 2.1.4; `xbrldie:PrimaryItemDimensionallyInvalidError`
+/// covers the instance-side member semantics).
+pub const INVALID_DIMENSION: &str = "xbrl-instance:invalid-dimension";
 /// A date/dateTime or duration boundary is invalid.
 pub const INVALID_PERIOD: &str = "xbrl-instance:invalid-period";
 /// An accuracy attribute is malformed or mutually exclusive with another.
@@ -493,20 +500,169 @@ fn context(node: &Node, inherited: &NamespaceScope) -> Result<Context, Diagnosti
             .map(|segment| extension_content(segment, &entity_scope))
             .transpose()?,
     };
+    let scenario = node
+        .children
+        .get(2)
+        .map(|scenario| {
+            let scenario_scope = extend_scope(inherited, &node.start.namespaces);
+            extension_content(scenario, &scenario_scope)
+        })
+        .transpose()?;
+    // Members are typed from the same preserved trees, segment first, so the
+    // aspects follow document order and never a second parse of the source.
+    let mut dimensions = Vec::new();
+    if let Some(segment) = &entity.segment {
+        dimension_aspects(segment, ContextPart::Segment, &mut dimensions)?;
+    }
+    if let Some(scenario) = &scenario {
+        dimension_aspects(scenario, ContextPart::Scenario, &mut dimensions)?;
+    }
     Ok(Context {
         id: id_attr(&node.start)?,
         entity,
         period: period(&node.children[1])?,
-        scenario: node
-            .children
-            .get(2)
-            .map(|scenario| {
-                let scenario_scope = extend_scope(inherited, &node.start.namespaces);
-                extension_content(scenario, &scenario_scope)
-            })
-            .transpose()?,
+        scenario,
+        dimensions,
         span: node.start.span,
     })
+}
+
+/// Appends the typed dimensional aspects of one preserved `segment`/`scenario`
+/// tree. XBRL Dimensions 1.0 §2.1.3: only a member element's own `dimension`
+/// attribute and content are read; anything else stays extension content.
+fn dimension_aspects(
+    nodes: &[ExtensionNode],
+    part: ContextPart,
+    out: &mut Vec<DimensionalAspect>,
+) -> Result<(), Diagnostic> {
+    for node in nodes {
+        if node.name.namespace() != XBRL_DI
+            || !matches!(node.name.local_name(), "explicitMember" | "typedMember")
+        {
+            continue;
+        }
+        let aspect = dimensional_aspect(node, part, out)?;
+        out.push(aspect);
+    }
+    Ok(())
+}
+
+fn dimensional_aspect(
+    node: &ExtensionNode,
+    part: ContextPart,
+    siblings: &[DimensionalAspect],
+) -> Result<DimensionalAspect, Diagnostic> {
+    let span = node
+        .span
+        .or_else(|| siblings.last().map(|a| a.span))
+        .ok_or_else(|| {
+            error(
+                INVALID_DIMENSION,
+                "dimensional member has no source location",
+                SourceSpan::new(0, 0).expect("empty span"),
+            )
+        })?;
+    // `dimension` is an unqualified QName attribute (xbrldi-2006.xsd).
+    let dimension_text = node
+        .attributes
+        .iter()
+        .find(|(name, local, _)| name.is_none() && local == "dimension")
+        .map(|(_, _, value)| collapse(value))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            error(
+                INVALID_DIMENSION,
+                "dimensional member has no @dimension",
+                span,
+            )
+        })?;
+    let dimension = resolve_qname_in_scope(&dimension_text, &node.namespaces)
+        .map_err(|message| error(INVALID_DIMENSION, format!("@dimension: {message}"), span))?;
+    if siblings
+        .iter()
+        .any(|existing| existing.dimension == dimension)
+    {
+        return Err(error(
+            INVALID_DIMENSION,
+            format!(
+                "dimension {} is stated twice in one context",
+                dimension.to_prefixed()
+            ),
+            span,
+        ));
+    }
+    let member = if node.name.local_name() == "explicitMember" {
+        let value = collapse(&node.text);
+        if !node.children.is_empty() {
+            return Err(error(
+                INVALID_DIMENSION,
+                "xbrldi:explicitMember cannot contain elements",
+                span,
+            ));
+        }
+        let member = resolve_qname_in_scope(&value, &node.namespaces).map_err(|message| {
+            error(
+                INVALID_DIMENSION,
+                format!("explicit member: {message}"),
+                span,
+            )
+        })?;
+        DimensionalMember::ExplicitMember {
+            member,
+            namespaces: node.namespaces.clone(),
+        }
+    } else {
+        let [child] = node.children.as_slice() else {
+            return Err(error(
+                INVALID_DIMENSION,
+                "xbrldi:typedMember must contain exactly one element",
+                span,
+            ));
+        };
+        if !node.text.trim().is_empty() {
+            return Err(error(
+                INVALID_DIMENSION,
+                "xbrldi:typedMember cannot contain character data",
+                span,
+            ));
+        }
+        DimensionalMember::TypedMember(Box::new(child.clone()))
+    };
+    Ok(DimensionalAspect {
+        part,
+        dimension,
+        member,
+        span,
+    })
+}
+
+/// Resolves a lexical QName under XML Schema 1.0 Part 1 §3.15.3 (QName
+/// interpretation): a prefixed value uses the in-scope binding of its prefix;
+/// an unprefixed value uses the in-scope default namespace when present, and
+/// no namespace only when no default is in scope. Lexical form is checked as
+/// in XSD Part 2 §3.2.18.
+fn resolve_qname_in_scope(value: &str, scope: &NamespaceScope) -> Result<QName, &'static str> {
+    let (prefix, local) = match value.split_once(':') {
+        Some((p, l)) if ncname(p) && ncname(l) => (Some(p), l),
+        None if ncname(value) => (None, value),
+        _ => return Err("invalid lexical QName"),
+    };
+    let namespace = if let Some(prefix) = prefix {
+        let bound = scope
+            .resolve(Some(prefix))
+            .filter(|uri| !uri.is_empty())
+            .ok_or("QName prefix is not bound")?;
+        Arc::clone(bound)
+    } else {
+        // XSD 1.0 Part 1 §3.15.3: an unprefixed QName takes the in-scope
+        // default namespace, or no namespace when none is in scope.
+        scope
+            .resolve(None)
+            .filter(|uri| !uri.is_empty())
+            .cloned()
+            .unwrap_or_default()
+    };
+    QName::from_shared(prefix, namespace, local).map_err(|_| "QName cannot be represented")
 }
 
 /// `inherited` extended by `bindings`; later entries shadow earlier ones.
@@ -585,6 +741,7 @@ fn extension_node(node: &Node, parent_scope: &NamespaceScope) -> Result<Extensio
             .iter()
             .map(|child| extension_node(child, &namespaces))
             .collect::<Result<_, _>>()?,
+        span: Some(node.start.span),
     })
 }
 

@@ -42,9 +42,75 @@ pub struct Context {
     pub entity: Entity,
     /// Instant, bounded duration or forever.
     pub period: Period,
-    /// Optional extension content (not interpreted as dimensions).
+    /// Optional extension content (not interpreted as dimensions). Any XBRL
+    /// Dimensions member elements are still in this tree; they are additionally
+    /// extracted, typed and ordered in [`Context::dimensions`].
     pub scenario: Option<Vec<ExtensionNode>>,
+    /// XBRL Dimensions members stated in `segment` then `scenario`, in document
+    /// order. Syntax only: membership and hypercube validity need a DTS and are
+    /// decided by `xbrl-validate`.
+    pub dimensions: Vec<DimensionalAspect>,
     /// Byte span of the start element.
+    pub span: SourceSpan,
+}
+
+/// The XBRL Dimensions 1.0 `xbrldi` namespace (`xbrldi` prefix by convention),
+/// which holds the `segment`/`scenario` member elements of a context.
+pub const XBRL_DI: &str = "http://www.xbrl.org/2006/xbrldi";
+
+/// Which context element of a context stated a dimensional member
+/// (Dimensions 1.0 §2.1.3 `xbrldt:contextElement`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ContextPart {
+    /// The `xbrli:entity/xbrli:segment` element.
+    Segment,
+    /// The `xbrli:scenario` element.
+    Scenario,
+}
+
+impl ContextPart {
+    /// The lexical form used by `xbrldt:contextElement`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Segment => "segment",
+            Self::Scenario => "scenario",
+        }
+    }
+}
+
+/// The value of one `xbrldi` member element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DimensionalMember {
+    /// `xbrldi:explicitMember`: the QName in, and the prefixes bound at, the
+    /// element's content. A prefix is resolved through
+    /// [`DimensionalMember::ExplicitMember::namespaces`].
+    ExplicitMember {
+        /// Member QName with the prefix exactly as written (`None` for an
+        /// unprefixed value, which uses no namespace).
+        member: QName,
+        /// In-scope declarations at the member element, outermost first.
+        namespaces: NamespaceScope,
+    },
+    /// `xbrldi:typedMember`: the preserved member element that forms the
+    /// dimension's typed domain value.
+    TypedMember(Box<ExtensionNode>),
+}
+
+/// One dimensional aspect of a context: a dimension plus the member it states.
+///
+/// The dimension is identified by expanded name, which is what a DTS model
+/// keys on, so a context stating the same dimension twice in one segment or
+/// scenario is a typed parse error rather than an ambiguous aspect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DimensionalAspect {
+    /// Context element that stated the member.
+    pub part: ContextPart,
+    /// Dimension concept (the `dimension` attribute of the member element).
+    pub dimension: QName,
+    /// Explicit or typed member value.
+    pub member: DimensionalMember,
+    /// Byte span of the member element.
     pub span: SourceSpan,
 }
 
@@ -55,7 +121,8 @@ pub struct Entity {
     pub scheme: String,
     /// Identifier token text.
     pub identifier: String,
-    /// Optional extension content (not interpreted as dimensions).
+    /// Optional extension content (not interpreted as dimensions). Dimensional
+    /// members are additionally typed in [`Context::dimensions`].
     pub segment: Option<Vec<ExtensionNode>>,
 }
 
@@ -166,6 +233,8 @@ pub struct ExtensionNode {
     pub text: String,
     /// Nested extension elements in source order.
     pub children: Vec<ExtensionNode>,
+    /// Byte span of the element's start tag.
+    pub span: Option<SourceSpan>,
 }
 
 /// XBRL period; date/dateTime text retains timezone and lexical representation.

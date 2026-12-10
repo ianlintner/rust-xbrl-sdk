@@ -120,7 +120,8 @@ fn parse_validate_and_render_agree_on_the_authored_instance() {
             "structural",
             "references",
             "duplicate-consistency",
-            "calculation"
+            "calculation",
+            "dimensions"
         ]
     );
 

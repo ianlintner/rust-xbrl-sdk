@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<!-- Negative fixture: xbrl-validate:dimension-undeclared (Dimensions 1.0 §2.1).
+     AllRegions is a domain head, not an xbrldt:dimensionItem. -->
+<x:xbrl xmlns:x="http://www.xbrl.org/2003/instance"
+        xmlns:link="http://www.xbrl.org/2003/linkbase"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi"
+        xmlns:iso="http://www.xbrl.org/2003/iso4217"
+        xmlns:ex="http://example.com/dimensions">
+  <link:schemaRef xlink:type="simple" xlink:href="example-dimensions.xsd"/>
+  <x:context id="c">
+    <x:entity><x:identifier scheme="http://example.com/entity">ACME</x:identifier></x:entity>
+    <x:period><x:startDate>2025-01-01</x:startDate><x:endDate>2025-12-31</x:endDate></x:period>
+    <x:scenario>
+      <xbrldi:explicitMember dimension="ex:AllRegions">ex:North</xbrldi:explicitMember>
+    </x:scenario>
+  </x:context>
+  <x:unit id="usd"><x:measure>iso:USD</x:measure></x:unit>
+  <ex:ProductRevenue contextRef="c" unitRef="usd" decimals="0">100</ex:ProductRevenue>
+</x:xbrl>

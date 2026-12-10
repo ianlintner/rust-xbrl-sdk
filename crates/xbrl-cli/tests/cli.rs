@@ -81,7 +81,9 @@ fn parse_of_a_bad_root_exits_one_and_reports_its_rule() {
 fn validate_without_a_dts_exits_one_not_zero() {
     let result = run(&["validate", &fixture("instance/basic.xml")]);
     assert_eq!(result.code, 1);
-    assert!(result.stdout.contains("1 finding(s)"), "{}", result.stdout);
+    // Calculation and Dimensions both require a DTS and each report one
+    // unsupported finding; the report is never clean without a DTS.
+    assert!(result.stdout.contains("2 finding(s)"), "{}", result.stdout);
     assert!(
         result.stderr.contains("xbrl-validate:unsupported"),
         "{}",
@@ -198,4 +200,52 @@ fn conformance_without_a_suite_exits_two() {
     assert_eq!(value["status"], "error");
     assert_eq!(value["summary"]["kind"], "usage");
     assert_eq!(value["exit_code"], 2);
+}
+
+#[test]
+fn dimensional_fixtures_report_their_rule_through_the_cli() {
+    let dts = fixture("taxonomy");
+    let valid = run(&[
+        "validate",
+        &fixture("instance/dimensional-valid.xml"),
+        "--dts",
+        &dts,
+        "--entry",
+        "example-dimensions.xsd",
+    ]);
+    assert_eq!(valid.code, 0, "{}", valid.stderr);
+    assert!(valid.stdout.contains("0 finding(s)"), "{}", valid.stdout);
+    assert!(
+        valid.stdout.contains("dimensions"),
+        "the dimensions family must be reported as executed: {}",
+        valid.stdout
+    );
+    for (fixture_name, rule) in [
+        ("dimensional-invalid-member", "dimension-member-invalid"),
+        (
+            "dimensional-invalid-typed",
+            "dimension-typed-member-invalid",
+        ),
+        ("dimensional-invalid-default", "dimension-default-stated"),
+        (
+            "dimensional-invalid-hypercube",
+            "dimension-hypercube-invalid",
+        ),
+        ("dimensional-invalid-undeclared", "dimension-undeclared"),
+    ] {
+        let result = run(&[
+            "validate",
+            &fixture(&format!("instance/{fixture_name}.xml")),
+            "--dts",
+            &dts,
+            "--entry",
+            "example-dimensions.xsd",
+        ]);
+        assert_eq!(result.code, 1, "{fixture_name}");
+        assert!(
+            result.stderr.contains(&format!("xbrl-validate:{rule}")),
+            "{fixture_name}: {}",
+            result.stderr
+        );
+    }
 }

@@ -1,5 +1,5 @@
 //! Instance extraction tests. Authored fixture: fixtures/instance/README.md.
-use xbrl_core::instance::{Accuracy, Period, UnitMeasures};
+use xbrl_core::instance::{Accuracy, ContextPart, DimensionalMember, Period, UnitMeasures};
 use xbrl_xml::instance::parse_instance;
 use xbrl_xml::limits::Limits;
 
@@ -115,7 +115,7 @@ fn authored_negative_fixtures_report_specific_rule() {
         );
         count += 1;
     }
-    assert_eq!(count, 66);
+    assert_eq!(count, 75);
 }
 
 #[test]
@@ -242,6 +242,7 @@ fn instance_rule_ids_are_stable_and_valid() {
         xbrl_xml::instance::INVALID_ROOT,
         xbrl_xml::instance::INVALID_STRUCTURE,
         xbrl_xml::instance::INVALID_MEASURE,
+        xbrl_xml::instance::INVALID_DIMENSION,
         xbrl_xml::instance::INVALID_PERIOD,
         xbrl_xml::instance::INVALID_ACCURACY,
         xbrl_xml::instance::UNSUPPORTED,
@@ -545,4 +546,93 @@ fn namespaced_attribute_with_invalid_name_is_rejected_not_unnamespaced() {
         parse_instance(seg.as_bytes(), Limits::default()).is_err(),
         "extension attribute ex:a² must not be extracted as unnamespaced"
     );
+}
+
+const DIMENSIONS_NS: &str = "http://example.com/dimensions";
+
+#[test]
+fn typed_dimensional_aspects_follow_document_order() {
+    // Dimensions 1.0 §2.1.3: members appear in the context's segment and
+    // scenario; segment members come first, then scenario members.
+    let xml = include_str!("../../../fixtures/instance/dimensional-valid.xml");
+    let instance = parse_instance(xml.as_bytes(), Limits::default()).unwrap();
+    let product = &instance.contexts[0];
+    assert_eq!(product.dimensions.len(), 2);
+    assert_eq!(product.dimensions[0].part, ContextPart::Scenario);
+    assert_eq!(
+        product.dimensions[0].dimension.local_name(),
+        "ProductDimension"
+    );
+    assert_eq!(product.dimensions[0].dimension.namespace(), DIMENSIONS_NS);
+    let DimensionalMember::ExplicitMember { member, .. } = &product.dimensions[0].member else {
+        panic!("first aspect must be explicit");
+    };
+    assert_eq!(member.local_name(), "Gadgets");
+    assert_eq!(member.to_prefixed(), "ex:Gadgets");
+    // The member QName resolves through the declarations in scope at the
+    // element, so the same member spelled with another prefix compares equal.
+    assert_eq!(member.namespace(), DIMENSIONS_NS);
+    assert_eq!(product.dimensions[1].part, ContextPart::Scenario);
+    assert!(instance.contexts[2].dimensions.is_empty());
+    // Extension content stays preserved next to the typed aspects.
+    assert_eq!(product.scenario.as_ref().unwrap().len(), 2);
+
+    let segment_xml = r#"<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi" xmlns:ex="urn:ex">
+<link:schemaRef xlink:type="simple" xlink:href="a.xsd"/>
+<context id="c"><entity><identifier scheme="urn:s">E</identifier>
+<segment><xbrldi:explicitMember dimension="ex:D">ex:A</xbrldi:explicitMember><ex:other/></segment></entity>
+<period><forever/></period></context></xbrl>"#;
+    let instance = parse_instance(segment_xml.as_bytes(), Limits::default()).unwrap();
+    let context = &instance.contexts[0];
+    assert_eq!(context.dimensions.len(), 1);
+    assert_eq!(context.dimensions[0].part, ContextPart::Segment);
+    assert_eq!(context.dimensions[0].part.as_str(), "segment");
+    assert_eq!(context.entity.segment.as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn typed_member_element_is_preserved_with_its_expanded_name() {
+    let xml = include_str!("../../../fixtures/instance/dimensional-valid.xml");
+    let instance = parse_instance(xml.as_bytes(), Limits::default()).unwrap();
+    let DimensionalMember::TypedMember(node) = &instance.contexts[0].dimensions[1].member else {
+        panic!("second aspect must be typed");
+    };
+    assert_eq!(node.name.local_name(), "PeriodDomain");
+    assert_eq!(node.name.namespace(), DIMENSIONS_NS);
+    assert!(node.span.is_some(), "typed member element carries a span");
+}
+
+#[test]
+fn explicit_member_qname_uses_the_in_scope_default_namespace() {
+    // XML Schema 1.0 Part 1 §3.15.3 (QName interpretation): an unprefixed QName
+    // value takes the in-scope default namespace — here `urn:default` on the
+    // xbrldi:explicitMember element. The lexical form is checked per Part 2
+    // §3.2.18, but namespace resolution is not "no namespace".
+    let xml = r#"<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi" xmlns:ex="urn:ex">
+<link:schemaRef xlink:type="simple" xlink:href="a.xsd"/>
+<context id="c"><entity><identifier scheme="urn:s">E</identifier></entity><period><forever/></period>
+<scenario><xbrldi:explicitMember xmlns="urn:default" dimension="ex:D">Plain</xbrldi:explicitMember></scenario></context></xbrl>"#;
+    let instance = parse_instance(xml.as_bytes(), Limits::default()).unwrap();
+    let DimensionalMember::ExplicitMember { member, .. } =
+        &instance.contexts[0].dimensions[0].member
+    else {
+        panic!("explicit member")
+    };
+    assert_eq!(member.namespace(), "urn:default");
+    assert_eq!(member.local_name(), "Plain");
+    assert_eq!(member.prefix(), None);
+}
+
+#[test]
+fn invalid_dimension_members_report_the_typed_rule() {
+    // Covered row-by-row in fixtures/instance/invalid.tsv; this asserts the
+    // duplicate-dimension case directly so the message and span are visible.
+    let xml = r#"<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrldi="http://www.xbrl.org/2006/xbrldi" xmlns:ex="urn:ex">
+<link:schemaRef xlink:type="simple" xlink:href="a.xsd"/>
+<context id="c"><entity><identifier scheme="urn:s">E</identifier></entity><period><forever/></period>
+<scenario><xbrldi:explicitMember dimension="ex:D">ex:A</xbrldi:explicitMember><xbrldi:explicitMember dimension="ex:D">ex:B</xbrldi:explicitMember></scenario></context></xbrl>"#;
+    let err = parse_instance(xml.as_bytes(), Limits::default()).unwrap_err();
+    assert_eq!(err.rule().as_str(), xbrl_xml::instance::INVALID_DIMENSION);
+    assert!(err.message().contains("stated twice"), "{err}");
+    assert!(err.span().is_some());
 }

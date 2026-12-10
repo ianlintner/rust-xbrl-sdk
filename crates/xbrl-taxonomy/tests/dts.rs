@@ -446,7 +446,7 @@ fn definition_arcs_are_retained_as_definition_relationships() {
         .iter()
         .filter(|r| r.kind == LinkbaseKind::Definition)
         .collect();
-    assert_eq!(definition.len(), 14, "{definition:#?}");
+    assert_eq!(definition.len(), 20, "{definition:#?}");
     // Definition arcs never enter the presentation/calculation graphs; the
     // dimensional model, not a graph walk, is how they are consumed.
     assert!(dts.presentation_roots().is_empty());
@@ -456,8 +456,8 @@ fn definition_arcs_are_retained_as_definition_relationships() {
             .iter()
             .map(|root| root.edge().kind)
             .collect::<Vec<_>>(),
-        vec![LinkbaseKind::Definition; 3],
-        "definition roots: the product, segment and region networks, one per extended link"
+        vec![LinkbaseKind::Definition; 5],
+        "definition roots: one per extended link, including the negative-product network"
     );
 }
 

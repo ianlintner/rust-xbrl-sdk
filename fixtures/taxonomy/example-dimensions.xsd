@@ -20,6 +20,16 @@
   <xs:element name="SegmentRevenue" id="SegmentRevenue" type="xs:decimal"
               substitutionGroup="xbrli:item" abstract="false" nillable="true"
               xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="SegmentProductRevenue" id="SegmentProductRevenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="ClosedSegmentProductRevenue" id="ClosedSegmentProductRevenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="RevenueByOpenProduct" id="RevenueByOpenProduct" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="RevenueByClosedProduct" id="RevenueByClosedProduct" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
   <xs:element name="RevenueByProduct" id="RevenueByProduct" type="xs:string"
               abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
   <xs:element name="RevenueBySegment" id="RevenueBySegment" type="xs:string"
@@ -31,7 +41,7 @@
   <xs:element name="PeriodDimension" id="PeriodDimension" type="xs:string"
               abstract="true" substitutionGroup="xbrldt:dimensionItem"
               xbrldt:typedDomainRef="#PeriodDomain"/>
-  <xs:element name="PeriodDomain" id="PeriodDomain" type="xs:date"/>
+  <xs:element name="PeriodDomain" id="PeriodDomain" type="xs:string"/>
   <xs:element name="AllProducts" id="AllProducts" type="xs:string" abstract="true"/>
   <xs:element name="Widgets" id="Widgets" type="xs:string" abstract="false"/>
   <xs:element name="Gadgets" id="Gadgets" type="xs:string" abstract="false"/>

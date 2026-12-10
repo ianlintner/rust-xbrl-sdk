@@ -1,7 +1,8 @@
 //! Core XBRL validation with rule-coded, source-provenant diagnostics.
 //!
 //! This crate validates an already-parsed [`Instance`] against structural,
-//! reference, duplicate-consistency and calculation rule families. It never
+//! reference, duplicate-consistency, calculation and XBRL Dimensions rule
+//! families. It never
 //! returns a bare "valid" verdict: [`ValidationReport`] records which rules ran
 //! and every finding with its severity and source span.
 //!
@@ -16,13 +17,18 @@
 //! * Calculation consistency uses the XBRL 2.1 §5.2.5.2 decimals-based rounding
 //!   model for the supported subset. Calculations 1.1 is **not** implemented
 //!   and never claimed.
+//! * XBRL Dimensions 1.0 Recommendation 2012-01-25 with errata, §2.1–2.4
+//!   (explicit and typed members, defaults, `all`/`notAll`, `closed`,
+//!   `contextElement`, `usable`): <https://www.xbrl.org/specification/dimensions/rec-2012-01-25/>
 //!
 //! # Scope and fail-closed policy
 //!
 //! Supported: direct numeric and nonnumeric item facts, one `contextRef` and
 //! optional `unitRef`, exact decimal comparison, `decimals`/`precision` accuracy
 //! converted per XBRL 2.1 §4.6.6, normalized duplicate detection over context
-//! aspects, and one-level calculation summation from the calculation linkbase.
+//! aspects (including stated dimensions), one-level calculation summation from
+//! the calculation linkbase, and the Dimensions rules in the `dimensions`
+//! module.
 //!
 //! Explicit limitations: the parsed `Fact` model has no `xml:lang` or
 //! parent-element field, so duplicate detection cannot compare those aspects
@@ -31,19 +37,22 @@
 //! s-equal semantics. Numeric `unitRef` presence is checked as a reference,
 //! not as a taxonomy-derived concept-type requirement.
 //!
-//! Unsupported inputs this crate can detect — non-empty extension
-//! `segment`/`scenario` content, mixed or unrepresentable accuracy, missing
-//! DTS for calculation checks, unsupported weights and budget overruns —
+//! Unsupported inputs this crate can detect — `segment`/`scenario` extension
+//! content that is not an `xbrldi` member, a dimension or member declared
+//! outside the extension DTS, typed-member values whose XML Schema type cannot
+//! be checked here, mixed or unrepresentable accuracy, missing DTS for
+//! calculation or dimension checks, unsupported weights and budget overruns —
 //! produce an explicit [`rules::UNSUPPORTED`] or [`rules::LIMIT_EXCEEDED`]
 //! finding; they never yield a finding-free report. Constructs absent from the
-//! extracted model, including tuples, `xsi:type` substitution, XBRL Dimensions
-//! interpretation, calculations 1.1, formula and filing profiles, are out of
-//! scope here and are not claimed to be diagnosed.
+//! extracted model, including tuples, `xsi:type` substitution, dimensional
+//! calculation consistency, calculations 1.1, formula and filing profiles, are
+//! out of scope here and are not claimed to be diagnosed.
 //!
 //! Fixtures and their provenance are documented in `docs/core-validation.md`
 //! and `crates/xbrl-validate/tests/validation.rs`.
 
 pub mod decimal;
+mod dimensions;
 pub mod rules;
 
 use std::collections::{HashMap, HashSet};
@@ -67,6 +76,9 @@ pub struct RuleSet {
     pub duplicate_consistency: bool,
     /// Summation relationships must reconcile within reported accuracy.
     pub calculation: bool,
+    /// XBRL Dimensions 1.0: stated members, defaults, typed domains and
+    /// primary-item hypercube validity (needs a DTS).
+    pub dimensions: bool,
 }
 
 impl Default for RuleSet {
@@ -76,6 +88,7 @@ impl Default for RuleSet {
             references: true,
             duplicate_consistency: true,
             calculation: true,
+            dimensions: true,
         }
     }
 }
@@ -197,6 +210,9 @@ impl Validator {
         if self.rules.calculation {
             executed.push("calculation");
         }
+        if self.rules.dimensions {
+            executed.push("dimensions");
+        }
         let mut report = ValidationReport::new(executed);
 
         let item_count = instance.schema_refs.len()
@@ -290,6 +306,23 @@ impl Validator {
                         );
                     }
                 }
+            }
+        }
+
+        if self.rules.dimensions {
+            match dts {
+                None => self.push(
+                    &mut report,
+                    diagnostic(
+                        rules::UNSUPPORTED,
+                        Severity::Error,
+                        "dimension checks require a DTS; none supplied",
+                        None,
+                    ),
+                ),
+                Some(dts) => dimensions::check(instance, dts, &mut |finding| {
+                    self.push(&mut report, finding);
+                }),
             }
         }
 
@@ -554,13 +587,23 @@ impl Validator {
         }
     }
 
+    /// Whether every context's extension content is inside the supported
+    /// subset: `xbrldi` members are typed and checked by the Dimensions rule
+    /// family, any other non-empty extension content is not interpreted and
+    /// therefore fails closed.
     fn supported_subset(&self, instance: &Instance) -> bool {
+        fn only_members(nodes: &[xbrl_core::instance::ExtensionNode]) -> bool {
+            nodes.iter().all(|node| {
+                node.name.namespace() == xbrl_core::instance::XBRL_DI
+                    && matches!(node.name.local_name(), "explicitMember" | "typedMember")
+            })
+        }
         instance.contexts.iter().all(|c| {
-            c.scenario.as_ref().is_none_or(|nodes| nodes.is_empty())
+            c.scenario.as_ref().is_none_or(|nodes| only_members(nodes))
                 && c.entity
                     .segment
                     .as_ref()
-                    .is_none_or(|nodes| nodes.is_empty())
+                    .is_none_or(|nodes| only_members(nodes))
         })
     }
 
@@ -617,21 +660,60 @@ struct ContextAspects {
     scheme: String,
     identifier: String,
     period: String,
-    scenario: Option<String>,
-    segment: Option<String>,
+    /// s-equal context aspects, derived only from the typed dimensions.
+    /// Raw extension nodes, their source spans and their lexical prefixes
+    /// are not aspects (XBRL 2.1 §4.6, Dimensions 1.0 §4), so they must not
+    /// appear here.
+    dimensions: Vec<String>,
 }
 
 fn context_aspect_key(context: &Context) -> ContextAspects {
-    fn nodes(nodes: &Option<Vec<xbrl_core::instance::ExtensionNode>>) -> Option<String> {
-        nodes.as_ref().map(|nodes| format!("{nodes:?}"))
-    }
     ContextAspects {
         scheme: context.entity.scheme.clone(),
         identifier: context.entity.identifier.clone(),
         period: format!("{:?}", context.period),
-        scenario: nodes(&context.scenario),
-        segment: nodes(&context.entity.segment),
+        dimensions: context
+            .dimensions
+            .iter()
+            .map(dimension_aspect_key)
+            .collect(),
     }
+}
+
+fn dimension_aspect_key(aspect: &xbrl_core::instance::DimensionalAspect) -> String {
+    use xbrl_core::instance::DimensionalMember;
+    let member = match &aspect.member {
+        DimensionalMember::ExplicitMember { member, .. } => member.to_clark(),
+        DimensionalMember::TypedMember(node) => {
+            // The typed member's value is its whole element subtree, not just
+            // its name or namespace declarations. Prefix spellings are
+            // normalised to expanded names so lexical aliases stay equal.
+            typed_value_key(node)
+        }
+    };
+    format!(
+        "{}|{}|{member}",
+        aspect.part.as_str(),
+        aspect.dimension.to_clark()
+    )
+}
+
+/// Expanded-name and text serialization of a preserved typed-member element,
+/// excluding source spans and namespace declarations (which carry no value).
+fn typed_value_key(node: &xbrl_core::instance::ExtensionNode) -> String {
+    let mut key = format!("<{}", node.name.to_clark());
+    for (name, _local, value) in &node.attributes {
+        if let Some(name) = name {
+            key.push_str(&format!(" {}={}", name.to_clark(), value));
+        }
+    }
+    key.push('>');
+    key.push_str(&node.text);
+    for child in &node.children {
+        key.push_str(&typed_value_key(child));
+    }
+    key.push_str(&format!("</{}>", node.name.to_clark()));
+    key
 }
 
 /// Normalized value of a fact at its own accuracy. Returns `None` when the

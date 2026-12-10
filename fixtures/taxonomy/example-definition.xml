@@ -56,6 +56,32 @@
        arc are looked up in the `region-domain` extended link, so the
        dimension-domain arc for RegionDimension belongs here, not in `revenue`
        (Dimensions 1.0 §2.1.4). -->
+  <!-- Negative (notAll) hypercubes over the usable, defaulted ProductDimension.
+       The open variant must match a context with extra undeclared dimensions;
+       the closed variant must not. Dimensions 1.0 §2.3.1 and the XBRL
+       International WGN "Technical Considerations for the use of XBRL
+       Dimensions 1.0" (2015-03-25) §3.1 / §3.3. -->
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/negative-product">
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#SegmentProductRevenue" xlink:label="segmentProductRevenue"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#ClosedSegmentProductRevenue" xlink:label="closedSegmentProductRevenue"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#RevenueByOpenProduct" xlink:label="hcOpenProduct"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#RevenueByClosedProduct" xlink:label="hcClosedProduct"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#ProductDimension" xlink:label="productDim"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#AllProducts" xlink:label="allProducts"/>
+    <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#Gadgets" xlink:label="gadgets"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hcOpenProduct" xlink:to="segmentProductRevenue"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/notAll" order="1" xbrldt:contextElement="segment"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hcClosedProduct" xlink:to="closedSegmentProductRevenue"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/notAll" order="1" xbrldt:closed="true" xbrldt:contextElement="segment"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hcOpenProduct" xlink:to="productDim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hcClosedProduct" xlink:to="productDim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="productDim" xlink:to="allProducts"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="allProducts" xlink:to="gadgets"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1"/>
+  </link:definitionLink>
   <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/region-domain">
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#RegionDimension" xlink:label="regionDim"/>
     <link:loc xlink:type="locator" xlink:href="example-dimensions.xsd#AllRegions" xlink:label="allRegions"/>

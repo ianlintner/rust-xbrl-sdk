@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository from XBRL Dimensions 1.0 Recommendation
+     2012-01-25 §2.5.2 (typed dimensions): a typed domain element with a
+     non-string XML Schema type, so an empty instance value cannot be passed
+     without checking that type. No external content. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:ex="http://example.com/nonstring-dimensions"
+           xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+           xmlns:link="http://www.xbrl.org/2003/linkbase"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           targetNamespace="http://example.com/nonstring-dimensions"
+           elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:linkbaseRef xlink:type="simple" xlink:href="example-nonstring-definition.xml" xlink:role="http://www.xbrl.org/2003/role/definitionLinkbaseRef" xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Revenue" id="Revenue" type="xs:decimal"
+              substitutionGroup="xbrli:item" abstract="false" nillable="true"
+              xbrli:periodType="duration" xmlns:xbrli="http://www.xbrl.org/2003/instance"/>
+  <xs:element name="RevenueHypercube" id="RevenueHypercube" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:hypercubeItem"/>
+  <xs:element name="NonStringDimension" id="NonStringDimension" type="xs:string"
+              abstract="true" substitutionGroup="xbrldt:dimensionItem"
+              xbrldt:typedDomainRef="#NonStringDomain"/>
+  <xs:element name="NonStringDomain" id="NonStringDomain" type="xs:date"/>
+</xs:schema>

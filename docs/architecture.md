@@ -66,8 +66,11 @@ Rules that make the boundaries load-bearing:
    constructs as typed rule ids), while the definition arcs
    stay in `Dts::relationships()` with `LinkbaseKind::Definition` for
    provenance. No other crate reads `LinkbaseKind::Definition`, so the edge
-   stays one-directional and instance-side dimension handling is a later
-   ticket.
+   stays one-directional. Instance-side dimensional content flows the same way:
+   `xbrl-xml` types the `xbrldi` member elements into `Context::dimensions` in
+   `xbrl-core`, and `xbrl-validate` is the only crate that compares those
+   aspects with `Dts::dimensions()`; no syntax layer decides dimensional
+   validity.
 
 ## Test and fixture strategy
 

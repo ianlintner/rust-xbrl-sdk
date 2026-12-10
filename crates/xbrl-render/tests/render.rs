@@ -73,11 +73,13 @@ fn ctx(id: &str, period: Period, segment: bool) -> Context {
                     attributes: vec![],
                     text: String::new(),
                     children: vec![],
+                    span: None,
                 }]
             }),
         },
         period,
         scenario: None,
+        dimensions: Vec::new(),
         span: span(),
     }
 }
