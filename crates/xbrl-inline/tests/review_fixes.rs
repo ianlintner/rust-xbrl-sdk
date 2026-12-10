@@ -105,9 +105,7 @@ fn every_non_file_uri_scheme_is_a_remote_reference() {
         "data:text/plain,x",
         "javascript:alert(1)",
     ] {
-        let source = format!(
-            r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL">"#,
-        );
+        let source = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL">"#.to_string();
         let source = format!("{source}<body><p><a href=\"{href}\">x</a></p></body></html>");
         assert_eq!(
             extract_inline(source.as_bytes(), ExtractOptions::default())

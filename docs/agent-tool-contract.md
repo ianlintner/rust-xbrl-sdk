@@ -105,7 +105,10 @@ Resource limits live in the SDK (`xbrl-xml` `Limits`, DTS limits, validation
 limits); the CLI exposes no flag to raise them. Out of scope: AI verdicts, online
 services, UI, Arelle/Python runtime, SEC/ESMA certification. Inline XBRL and
 Table Linkbase remain out of scope beyond the bounded first slice exposed by
-`--input-kind inline`; see `docs/support-matrix.md`. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
+`--input-kind inline`; see `docs/support-matrix.md`. For inline numeric facts the
+XBRL value is the displayed value × 10^`scale`; `scale` is limited to -99..=99,
+and out-of-range scales, non-numeric displayed text and non-QName fact names
+fail closed with `xbrl-inline:unsupported`. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
 axes row above the fact's value; a fact whose dimensions cannot be resolved
 stays an explicit `[unsupported: dimensional context]` cell with its value
 withheld, never a silently dropped or borrowed axis.

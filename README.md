@@ -220,7 +220,11 @@ captured run.
 `parse`, `validate` and `render` accept `--input-kind inline` to read an iXBRL
 XHTML document instead of an XBRL 2.1 XML instance. The extraction is a bounded
 first slice: `ix:nonNumeric` (with continuations), `ix:nonFraction` (supported
-`format`/`scale`/`sign` subset), hidden contexts, units and schemaRefs. Scripts,
+`format`/`scale`/`sign` subset), hidden contexts, units and schemaRefs. For
+`ix:nonFraction` the XBRL value is the displayed number × 10^`scale` (Inline
+XBRL 1.0 §2.1); `scale` is bounded to -99..=99, displayed text must be a plain
+unsigned decimal, and `sign="-"` negates it. Fact names must be valid, bound
+QNames. Scripts,
 remote references, DOCTYPE/entities, broken continuations and unsupported
 constructs fail closed with `xbrl-inline:*` diagnostics. No network access and
 no HTML5 (non-XML) parsing. See [fixtures/inline/README.md](fixtures/inline/README.md)

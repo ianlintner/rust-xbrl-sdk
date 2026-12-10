@@ -230,6 +230,14 @@ struct ContinuationDraft {
 /// then typed by `xbrl_xml::instance::parse_instance` under the same limits, so
 /// the typed model has one implementation.
 ///
+/// The numeric subset is deliberately narrow: displayed decimal text must be
+/// unsigned and plain (no scientific notation, grouping formats other than
+/// `ixt:numcomma`, or parentheses), `scale` is an integer in `-99..=99`, and
+/// the XBRL fact value is the displayed number × 10^`scale` (Inline XBRL 1.0
+/// §2.1). `sign="-"` negates the value. Fact `@name` values must be lexical
+/// `NCName:NCName` QNames with a resolvable prefix before they are copied into
+/// the synthesized instance; this prevents entity-decoded markup injection.
+///
 /// # Errors
 ///
 /// Returns a typed [`Diagnostic`] describing the first security, limit,
@@ -549,10 +557,7 @@ fn continuation_text(
         }
         Ok(out)
     })();
-    memo.insert(
-        first.to_owned(),
-        result.as_ref().map(Clone::clone).map_err(|(rule, _)| *rule),
-    );
+    memo.insert(first.to_owned(), result.clone().map_err(|(rule, _)| rule));
     result
 }
 

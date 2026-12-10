@@ -105,7 +105,12 @@ then produces the typed `Instance`. The edge `xbrl-cli → xbrl-inline` is
 one-directional and additive: nothing else depends on `xbrl-inline`, and
 `xbrl-inline` depends only on `xbrl-core` and `xbrl-xml`. Unsupported inline
 constructs (`ix:tuple`, `ix:footnote`, `ix:exclude`, unmapped formats) report
-`xbrl-inline:unsupported`; they are never silently dropped.
+`xbrl-inline:unsupported`; they are never silently dropped. Before a fact is
+synthesized, its `@name` is checked as a lexical `NCName:NCName` QName and its
+prefix resolved against namespace bindings from the whole document, so decoded
+entities cannot inject markup or bypass the security checks. Numeric scaling is
+exact string arithmetic with `scale` limited to -99..=99 so no single attribute
+can defeat the shared limits.
 
 ## ADR: `xbrl-conformance` runs suites, it does not decide validity
 
