@@ -43,19 +43,11 @@ const XLINK: &str = "http://www.w3.org/1999/xlink";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// Options for [`extract_inline`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtractOptions {
     /// The same resource limits the XML layer applies. They are enforced by
     /// the shared reader and by the inline element budget.
     pub limits: Limits,
-}
-
-impl Default for ExtractOptions {
-    fn default() -> Self {
-        Self {
-            limits: Limits::default(),
-        }
-    }
 }
 
 fn error(rule: &str, message: impl Into<String>, span: SourceSpan) -> Diagnostic {

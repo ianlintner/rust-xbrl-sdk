@@ -27,6 +27,7 @@ fixture stays `authored`, and the corresponding conformance claim stays open
 | `instance/basic.xml`, `instance/invalid.tsv` | XBRL 2.1 instance extraction positives and rule-coded negatives (authored; see `instance/README.md`). |
 | `render/*` | Text/HTML/CSV goldens for `xbrl-render` (authored scenario and derived smoke; see `render/README.md`). |
 | `conformance-smoke/` | Authored mini conformance suite for the `xbrl-conformance` runner: one variation each of passed, failed, unsupported and errored (see `conformance-smoke/README.md`). |
+| `inline/` | Authored iXBRL XHTML positives and negatives (script, remote reference, DOCTYPE, depth, size, continuation chain, tuple) for `xbrl-inline` (see `inline/README.md`). |
 | `conformance-suites.md` | Provenance rule and record template (URI + SHA-256) for running an external, locally unpacked suite. No external suite is vendored. |
 
 ## File format

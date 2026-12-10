@@ -3,8 +3,10 @@
 //! This is the machine-facing boundary of the SDK (PLAN.md milestone 7). Three
 //! subcommands are implemented, all local-only:
 //!
-//! - `xbrl parse <INSTANCE>` extracts the typed XBRL 2.1 instance model.
-//! - `xbrl validate <INSTANCE> [--dts DIR --entry REF]` runs the rule engine in
+//! - `xbrl parse <INSTANCE> [--input-kind xml|inline]` extracts the typed
+//!   XBRL 2.1 instance model. `inline` reads iXBRL XHTML through `xbrl-inline`
+//!   under the same limits; the default `xml` path is unchanged.
+//! - `xbrl validate <INSTANCE> [--input-kind xml|inline] [--dts DIR --entry REF]` runs the rule engine in
 //!   `xbrl-validate`; without a DTS it emits an `xbrl-validate:unsupported`
 //!   finding instead of claiming a clean report.
 //! - `xbrl render <INSTANCE> --dts DIR --entry REF [--format FMT]` builds

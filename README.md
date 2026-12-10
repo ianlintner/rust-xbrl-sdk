@@ -2,15 +2,17 @@
 
 A pure-Rust, headless XBRL SDK and toolchain for parsing, validating, and
 rendering XBRL reports. **Status: bounded XBRL 2.1 instance reading, DTS
-discovery, core validation, headless rendering and a local CLI are implemented;
-the SDK is not conforming or certified.** See [PLAN.md](PLAN.md) for phased
+discovery, core validation, headless rendering, a local CLI and a first slice
+of Inline XBRL extraction are implemented; the SDK is not conforming or
+certified.** See [PLAN.md](PLAN.md) for phased
 scope and verifiable milestones, [docs/support-matrix.md](docs/support-matrix.md)
 for the exact supported/unsupported matrix, and
 [docs/mvp-integration.md](docs/mvp-integration.md) for end-to-end smoke evidence.
 
 The first release targets XBRL 2.1 instances, common taxonomies/linkbases, core
-diagnostics, headless rendering, and a CLI. Dimensions, Inline XBRL, OIM,
-Formula, and regulatory profiles are later milestones. Unsupported standards
+diagnostics, headless rendering, and a CLI. Dimensions and a first, bounded
+Inline XBRL slice are implemented; OIM, Formula, regulatory profiles and the
+rest of Inline XBRL are later milestones. Unsupported standards
 must be reported as unsupported, not silently accepted.
 
 Standards index: https://specifications.xbrl.org/ . No UI or Python/Arelle runtime in the SDK. License: MIT.
@@ -24,15 +26,16 @@ The workspace (`rust-toolchain.toml` pins the exact toolchain and components) ha
 | `xbrl-core` | Typed model: qualified names, instance facts/contexts/units, diagnostics | Implemented (syntax subset; no DTS validation) |
 | `xbrl-xml` | Bounded, namespace-aware XBRL 2.1 XML reading/extraction | Implemented (supported subset; no conformance claim) |
 | `xbrl-taxonomy` | DTS resolution, schemas, concepts, linkbases | Implemented (local-only; common linkbases) |
-| `xbrl-inline` | Inline XBRL (iXBRL) extraction | Scaffold (no items) |
+| `xbrl-inline` | Inline XBRL (iXBRL) extraction | Partial (first slice; no conformance claim) |
 | `xbrl-validate` | Core rule engine and profiles | Implemented (4 rule families; fail-closed gaps) |
 | `xbrl-render` | Headless text/HTML/CSV rendering | Implemented (SDK formats; no filing renderer) |
 | `xbrl-cli` | `xbrl` binary: `parse`, `validate`, `render`, `--json` | Implemented (versioned JSON envelope) |
 
 `xbrl-core` and `xbrl-xml` provide the supported instance syntax subset;
-`xbrl-taxonomy`, `xbrl-validate`, `xbrl-render` and `xbrl-cli` provide the MVP
-slices documented in [docs/support-matrix.md](docs/support-matrix.md). Only
-`xbrl-inline` remains a scaffold exposing no items. The `parse`, `validate` and
+`xbrl-taxonomy`, `xbrl-validate`, `xbrl-render`, `xbrl-inline` and
+`xbrl-cli` provide the implemented
+slices documented in [docs/support-matrix.md](docs/support-matrix.md). The
+inline slice is partial and no official iXBRL suite has been run. The `parse`, `validate` and
 `render` subcommands run real local operations; `validate` without a DTS emits
 `xbrl-validate:unsupported` and unknown subcommands are usage errors, so no
 unimplemented path can print an empty success.
@@ -211,6 +214,24 @@ themselves change the exit code. Under `--json` the payload is
 `summary.counts` (`passed`, `failed`, `unsupported`, `errored`, `total`,
 `is_clean`) plus `summary.cases[]`; see `docs/agent-tool-contract.md` for a
 captured run.
+
+### Inline XBRL input
+
+`parse`, `validate` and `render` accept `--input-kind inline` to read an iXBRL
+XHTML document instead of an XBRL 2.1 XML instance. The extraction is a bounded
+first slice: `ix:nonNumeric` (with continuations), `ix:nonFraction` (supported
+`format`/`scale`/`sign` subset), hidden contexts, units and schemaRefs. Scripts,
+remote references, DOCTYPE/entities, broken continuations and unsupported
+constructs fail closed with `xbrl-inline:*` diagnostics. No network access and
+no HTML5 (non-XML) parsing. See [fixtures/inline/README.md](fixtures/inline/README.md)
+for the authored fixtures and `docs/support-matrix.md` for exact limits.
+
+```sh
+cargo run -q -p xbrl-cli -- --json validate --input-kind inline \
+  fixtures/inline/basic.xhtml --dts fixtures/taxonomy --entry example.xsd
+```
+
+`--input-kind xml` is the default and leaves existing commands unchanged.
 
 ### --json
 
