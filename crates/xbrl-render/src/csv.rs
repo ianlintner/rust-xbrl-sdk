@@ -46,13 +46,19 @@ pub fn render_csv(report: &Report) -> String {
         &mut out,
         std::iter::once("Depth".to_owned()).chain(report.table.headers.iter().map(|h| field(h))),
     );
-    if report.table.axes.iter().any(|axis| !axis.is_empty()) {
-        record(
-            &mut out,
-            std::iter::once("Axes".to_owned()).chain(report.table.axes.iter().map(|a| field(a))),
-        );
-    }
-    for row in &report.table.rows {
+    for (i, row) in report.table.rows.iter().enumerate() {
+        if report
+            .table
+            .axes
+            .get(i)
+            .is_some_and(|axes| axes.iter().any(|axis| !axis.is_empty()))
+        {
+            record(
+                &mut out,
+                std::iter::once(format!("Axes{}", i))
+                    .chain(report.table.axes[i].iter().map(|a| field(a))),
+            );
+        }
         record(
             &mut out,
             std::iter::once(row.depth.to_string()).chain(row.cells.iter().map(|c| field(&c.text))),

@@ -89,8 +89,9 @@ errored case (so the envelope is internally consistent when `status` is
 Resource limits live in the SDK (`xbrl-xml` `Limits`, DTS limits, validation
 limits); the CLI exposes no flag to raise them. Out of scope: AI verdicts, online
 services, UI, Arelle/Python runtime, SEC/ESMA certification, inline XBRL and
-Table Linkbase. With a DTS, `render` lays out resolvable `all` hypercube axes;
-a context whose dimensions cannot be resolved stays an explicit
-`[unsupported: dimensional context]` cell, never a silently dropped column.
+Table Linkbase. With a DTS, `render` lays out resolvable axes per `(concept, context)` in an
+axes row above the fact's value; a fact whose dimensions cannot be resolved
+stays an explicit `[unsupported: dimensional context]` cell with its value
+withheld, never a silently dropped or borrowed axis.
 Rendering is not a validity verdict: use `validate` for rule findings.
 The Rust walkthrough is `cargo run -p xbrl-cli --example sdk_walkthrough`.

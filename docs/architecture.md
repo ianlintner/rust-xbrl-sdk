@@ -71,9 +71,9 @@ Rules that make the boundaries load-bearing:
    `xbrl-core`, and `xbrl-validate` is the only crate that decides whether those
    aspects are valid against `Dts::dimensions()`; no syntax layer decides
    dimensional validity. Rendering (ticket 5) also reads `Dts::dimensions()` through
-   `RenderInput::dimensions` to lay out axes: it uses declaration order and
-   domain membership for display only and never declares a fact valid. The
-   dependency stays one-directional (`xbrl-render` → `xbrl-taxonomy`).
+   `RenderInput::dimensions` to lay out axes per `(concept, context)`:
+   declaration order, primary item and member QName are used for display only
+   and never declare a fact valid. The dependency stays one-directional (`xbrl-render` → `xbrl-taxonomy`).
 
 ## Test and fixture strategy
 

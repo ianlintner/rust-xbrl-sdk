@@ -74,10 +74,13 @@ pub struct Report {
 pub struct Table {
     /// Headers.
     pub headers: Vec<String>,
-    /// One entry per header: the dimensional axes of that column, empty for a
-    /// non-dimensional column. A nonempty entry adds a second header row in
-    /// every output format, so an axis is never only implicit in a column id.
-    pub axes: Vec<String>,
+    /// One entry per row in `rows`: the axis text of each cell of that row,
+    /// aligned with [`Row::cells`]. Empty for non-dimensional cells. Axes are
+    /// resolved per `(concept, context)`, so a concept that is not a primary
+    /// item of the context's hypercube cannot inherit an axis from another
+    /// concept in the same column. When any entry in a group is nonempty,
+    /// renderers emit an axes row before the value row.
+    pub axes: Vec<Vec<String>>,
     /// Rows.
     pub rows: Vec<Row>,
 }
@@ -120,11 +123,10 @@ const UNSUPPORTED: &str = "[unsupported: dimensional context]";
 /// Builds one report per presentation ELR (or only `options.elr`).
 ///
 /// Columns are the contexts (instance order) referenced by facts of concepts in
-/// the network, then unresolved context references in sorted order. Contexts
-/// with segment or scenario content carry a second header row naming each
-/// hypercube axis (hypercube, dimension, member) in declaration order when the
-/// DTS resolves every aspect; otherwise they keep an explicit unsupported
-/// column state with values withheld.
+/// the network, then unresolved context references in sorted order. Dimensional
+/// axes are resolved per `(concept, context)` and emitted as an axes row above
+/// the fact's value row; a fact whose aspects cannot be resolved keeps an
+/// explicit unsupported cell with its value withheld.
 #[must_use]
 pub fn build_reports(input: &RenderInput<'_>, options: &RenderOptions) -> Vec<Report> {
     let mut by_elr: BTreeMap<&str, Vec<&Relationship>> = BTreeMap::new();
@@ -294,30 +296,32 @@ fn build_table(input: &RenderInput<'_>, options: &RenderOptions, rels: &[&Relati
     unresolved.sort_unstable();
     columns.extend(unresolved.into_iter().map(|u| (u, None)));
 
+    // Axis resolution is per (concept, context): a hypercube belongs to its
+    // primary item, and a fact on another concept must not borrow its axis.
+    // `None` means the DTS could not resolve this cell's dimensional aspects;
+    // that cell stays explicitly unsupported and its value is withheld.
+    let mut cell_axes: Vec<Vec<Option<String>>> = Vec::with_capacity(walk.rows.len());
+    for &(_depth, concept, _pref, _state) in &walk.rows {
+        let mut row_axes = Vec::with_capacity(columns.len() + 2);
+        row_axes.push(None);
+        row_axes.push(None);
+        for (_id, context) in &columns {
+            row_axes.push(context.and_then(|c| resolve_axes(input, c, concept)));
+        }
+        cell_axes.push(row_axes);
+    }
     let mut headers = vec!["Label".to_owned(), "Concept".to_owned()];
-    let mut axes = vec![String::new(), String::new()];
-    // Resolve axes for every column, including contexts that state no member:
-    // a hypercube's default member still gives that column a declared axis.
-    // `None` here means the DTS could not resolve a dimensional context.
-    let column_axis: Vec<Option<String>> = columns
-        .iter()
-        .map(|(_id, context)| {
-            context.map_or(Some(String::new()), |c| {
-                let resolved = resolve_axes(input, c, &in_tree, &facts);
-                if is_dimensional(c) {
-                    resolved
-                } else {
-                    Some(resolved.unwrap_or_default())
-                }
-            })
-        })
-        .collect();
-    for ((id, c), axis) in columns.iter().zip(column_axis.iter()) {
-        let unsupported = axis.is_none();
-        let dimensional =
-            c.is_some_and(is_dimensional) || axis.as_ref().is_some_and(|a| !a.is_empty());
+    for (index, (id, c)) in columns.iter().enumerate() {
+        let cells: Vec<Option<&Option<String>>> =
+            cell_axes.iter().map(|row| row.get(index + 2)).collect();
+        let dimensional = c.is_some_and(is_dimensional)
+            || cells
+                .iter()
+                .any(|a| a.is_some_and(|a| a.as_ref().is_some_and(|t| !t.is_empty())));
+        let any_resolved = cells.iter().any(|a| a.is_some_and(|a| a.is_some()));
+        let unsupported = dimensional && !any_resolved;
         headers.push(match c {
-            Some(c) if dimensional && unsupported => {
+            Some(c) if unsupported => {
                 format!("{id} {} {UNSUPPORTED}", format_period(&c.period))
             }
             Some(c) if dimensional => {
@@ -325,10 +329,6 @@ fn build_table(input: &RenderInput<'_>, options: &RenderOptions, rels: &[&Relati
             }
             Some(c) => format!("{id} {}", format_period(&c.period)),
             None => format!("{id} [unresolved context]"),
-        });
-        axes.push(match axis {
-            Some(text) => text.clone(),
-            None => String::new(),
         });
     }
     let abstract_names: HashSet<&QName> = input
@@ -338,41 +338,57 @@ fn build_table(input: &RenderInput<'_>, options: &RenderOptions, rels: &[&Relati
         .map(|c| &c.name)
         .collect();
 
-    let rows = walk
-        .rows
-        .iter()
-        .map(|&(depth, concept, pref, state)| {
-            let role = pref.unwrap_or(&options.label_role);
-            let mut label = select_label(input.labels, concept, role, &options.languages)
-                .map_or_else(|| qname_display(concept), |l| l.text.clone());
-            match state {
-                RowState::Shown => {}
-                RowState::Cycle => label.push_str(" [cycle]"),
-                RowState::Repeated => label.push_str(" [already shown]"),
+    let mut rows = Vec::with_capacity(walk.rows.len());
+    let mut axes = Vec::with_capacity(walk.rows.len());
+    for (&(depth, concept, pref, state), row_axes) in walk.rows.iter().zip(cell_axes.iter()) {
+        let role = pref.unwrap_or(&options.label_role);
+        let mut label = select_label(input.labels, concept, role, &options.languages)
+            .map_or_else(|| qname_display(concept), |l| l.text.clone());
+        match state {
+            RowState::Shown => {}
+            RowState::Cycle => label.push_str(" [cycle]"),
+            RowState::Repeated => label.push_str(" [already shown]"),
+        }
+        let mut cells = vec![
+            Cell {
+                text: label,
+                kind: CellKind::Text,
+            },
+            Cell {
+                text: qname_display(concept),
+                kind: CellKind::Text,
+            },
+        ];
+        for ((id, c), resolution) in columns.iter().zip(row_axes.iter().skip(2)) {
+            cells.push(cell_for(
+                input,
+                c.as_ref().copied(),
+                facts.get(&(concept, *id)),
+                abstract_names.contains(concept),
+                state != RowState::Shown,
+                resolution.as_deref(),
+            ));
+        }
+        let mut row_axes_text: Vec<String> = row_axes
+            .iter()
+            .map(|a| a.as_deref().unwrap_or_default().to_owned())
+            .collect();
+        // Keep the no-DTS legacy layout unchanged: the cell itself carries
+        // the unsupported state. With a DTS, mark the axes row as well so an
+        // unresolvable aspect is visible even with no named axis.
+        if input.dimensions.is_some() {
+            for (index, ((_id, c), resolution)) in
+                columns.iter().zip(row_axes.iter().skip(2)).enumerate()
+            {
+                let fact = facts.contains_key(&(concept, *_id));
+                if fact && c.is_some_and(is_dimensional) && resolution.is_none() {
+                    row_axes_text[index + 2] = "[axis unresolved]".to_owned();
+                }
             }
-            let mut cells = vec![
-                Cell {
-                    text: label,
-                    kind: CellKind::Text,
-                },
-                Cell {
-                    text: qname_display(concept),
-                    kind: CellKind::Text,
-                },
-            ];
-            for ((id, c), axis) in columns.iter().zip(column_axis.iter()) {
-                cells.push(cell_for(
-                    input,
-                    c.as_ref().copied(),
-                    facts.get(&(concept, *id)),
-                    abstract_names.contains(concept),
-                    state != RowState::Shown,
-                    axis.is_some(),
-                ));
-            }
-            Row { depth, cells }
-        })
-        .collect();
+        }
+        axes.push(row_axes_text);
+        rows.push(Row { depth, cells });
+    }
     Table {
         headers,
         axes,
@@ -392,14 +408,22 @@ fn cell_for(
     is_abstract: bool,
     // Cycle or repeated occurrence: never show a value twice.
     suppressed: bool,
-    // Every aspect of this dimensional context was resolved in the DTS.
-    resolved: bool,
+    // `Some` when this cell's aspects resolved (the string is its axis text);
+    // `None` when they did not and this dimensional value must be withheld.
+    axis: Option<&str>,
 ) -> Cell {
     let simple = |text: &str, kind| Cell {
         text: text.to_owned(),
         kind,
     };
-    if context.is_some_and(is_dimensional) && !resolved {
+    // Without a DTS keep the legacy fail-closed column state for every cell,
+    // including cells without a fact. With a DTS only a fact with unresolvable
+    // aspects is withheld; an absent fact stays `[missing]`.
+    let has_fact = facts.is_some_and(|v| !v.is_empty());
+    if (has_fact || input.dimensions.is_none())
+        && context.is_some_and(is_dimensional)
+        && axis.is_none()
+    {
         return simple(UNSUPPORTED, CellKind::Unsupported);
     }
     if is_abstract || suppressed {
@@ -445,14 +469,11 @@ fn value_text(input: &RenderInput<'_>, fact: &Fact, value: &str) -> String {
 type Axis = (usize, usize, String, String);
 
 /// Returns the axis row text when every aspect of `context` can be resolved
-/// against a hypercube declared for a fact in this table. `None` means fail
-/// closed: the caller keeps the explicit unsupported cell state.
-fn resolve_axes(
-    input: &RenderInput<'_>,
-    context: &Context,
-    in_tree: &HashSet<&QName>,
-    facts: &HashMap<(&QName, &str), Vec<&Fact>>,
-) -> Option<String> {
+/// against an `all` hypercube declared for `concept` (the concept of this
+/// cell). `None` means fail closed: values are withheld and the unsupported
+/// state is shown. A concept with no `all` hypercube gets no axis even when
+/// another concept in the same column does.
+fn resolve_axes(input: &RenderInput<'_>, context: &Context, concept: &QName) -> Option<String> {
     let model = input.dimensions?;
     // Extension content that is not an `xbrldi` member is not an aspect we can
     // lay out; it must not be mistaken for an empty set of dimensions.
@@ -461,19 +482,12 @@ fn resolve_axes(
     {
         return None;
     }
-    let mut concepts: Vec<&QName> = facts
-        .keys()
-        .filter(|(concept, id)| *id == context.id && in_tree.contains(concept))
-        .map(|(concept, _)| *concept)
-        .collect();
-    concepts.sort_by_key(|name| name.to_clark());
-    concepts.dedup();
-
+    // An `all` hypercube belongs to exactly one primary item. Resolve only
+    // the hypercube declared for this cell's concept: another concept's axis
+    // must never be borrowed, and adding an unrelated fact cannot change it.
     let mut best: Option<Vec<Axis>> = None;
     for (hc_index, hypercube) in model.hypercubes().iter().enumerate() {
-        if hypercube.use_.kind != HypercubeKind::All
-            || !concepts.contains(&&hypercube.use_.primary_item)
-        {
+        if hypercube.use_.kind != HypercubeKind::All || hypercube.use_.primary_item != *concept {
             continue;
         }
         if let Some(mut axes) = axes_of(hypercube, context) {
@@ -525,13 +539,15 @@ fn axes_of(hypercube: &Hypercube, context: &Context) -> Option<Vec<Axis>> {
                 if dim.default_member() == Some(member) || !explicit_member_usable(dim, member) {
                     return None;
                 }
-                format!("{}={}", qname_display(&dim.concept), qname_display(member))
+                // Always Clark notation, including for prefixed input: a
+                // member's spelling must not depend on the instance's prefix.
+                format!("{}={}", qname_display(&dim.concept), member.to_clark())
             }
             DimensionalMember::TypedMember(node) => {
                 if !node.children.is_empty() || dim.typed_domain_ref() != Some(&node.name) {
                     return None;
                 }
-                let mut value = qname_display(&node.name);
+                let mut value = node.name.to_clark();
                 if !node.text.is_empty() {
                     value.push('=');
                     value.push_str(&node.text);

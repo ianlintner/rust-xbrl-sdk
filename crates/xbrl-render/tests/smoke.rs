@@ -80,7 +80,7 @@ fn dimensional_case(instance_name: &str, golden: &str) {
     let csv = render_csv(&reports[0]);
     assert!(
         !text.contains("[unsupported: dimensional context]"),
-        "{golden}"
+        "{golden}: {text}"
     );
     check(golden, &text);
     check(&golden.replace(".txt", ".html"), &html);
@@ -100,18 +100,37 @@ fn typed_dimension_goldens() {
     dimensional_case("dimensional-render-typed.xml", "dimensional-typed.txt");
 }
 
-/// A context whose dimension is undeclared in the DTS is never silently
-/// rendered as a plain column; the explicit unsupported state stays.
+/// A context whose aspects cannot be resolved is never silently rendered as a
+/// plain column: a stated default, an unusable member, a wrong typed domain,
+/// an undeclared dimension, a mismatched context element and non-member
+/// extension content all keep the explicit unsupported cell state.
 #[test]
-fn unresolved_dimension_keeps_unsupported_state() {
+fn unresolvable_aspects_keep_unsupported_state() {
+    for name in [
+        "dimensional-invalid-default.xml",
+        "dimensional-invalid-member.xml",
+        "dimensional-invalid-typed.xml",
+        "dimensional-invalid-undeclared.xml",
+        "dimensional-render-foreign-scenario.xml",
+    ] {
+        let text = render_dimensional(name, true);
+        assert!(
+            text.contains("[unsupported: dimensional context]"),
+            "{name} must fail closed: {text}"
+        );
+    }
+}
+
+#[test]
+fn mismatched_context_element_keeps_unsupported_state() {
     let instance = parse_instance(
-        File::open(fixtures().join("instance/dimensional-invalid-undeclared.xml")).unwrap(),
+        File::open(fixtures().join("instance/dimensional-render-mismatched-context.xml")).unwrap(),
         Limits::default(),
     )
     .unwrap();
-    let dts = DtsBuilder::new(fixtures().join("taxonomy"))
+    let dts = DtsBuilder::new(fixtures().join("taxonomy/render-mismatch"))
         .unwrap()
-        .discover("example-dimensions-render.xsd")
+        .discover("mismatch.xsd")
         .unwrap();
     let reports = build_reports(
         &RenderInput {
@@ -126,6 +145,38 @@ fn unresolved_dimension_keeps_unsupported_state() {
     let text = render_text(&reports);
     assert!(
         text.contains("[unsupported: dimensional context]"),
-        "undeclared dimension must fail closed: {text}"
+        "mismatched context element must fail closed: {text}"
     );
+}
+
+#[test]
+fn no_dts_keeps_unsupported_state() {
+    let text = render_dimensional("dimensional-render-explicit.xml", false);
+    assert!(
+        text.contains("[unsupported: dimensional context]"),
+        "no DTS must fail closed: {text}"
+    );
+}
+
+fn render_dimensional(instance_name: &str, with_dims: bool) -> String {
+    let instance = parse_instance(
+        File::open(fixtures().join("instance").join(instance_name)).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    let dts = DtsBuilder::new(fixtures().join("taxonomy"))
+        .unwrap()
+        .discover("example-dimensions-render.xsd")
+        .unwrap();
+    let reports = build_reports(
+        &RenderInput {
+            instance: &instance,
+            relationships: dts.relationships(),
+            labels: dts.all_labels(),
+            concepts: dts.concepts(),
+            dimensions: with_dims.then(|| dts.dimensions()),
+        },
+        &RenderOptions::default(),
+    );
+    render_text(&reports)
 }

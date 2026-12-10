@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authored for this repository. One `all` hypercube over the segment. -->
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+               xmlns:xlink="http://www.w3.org/1999/xlink"
+               xmlns:xbrldt="http://xbrl.org/2005/xbrldt">
+  <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/mismatch">
+    <link:loc xlink:type="locator" xlink:href="mismatch.xsd#Primary" xlink:label="primary"/>
+    <link:loc xlink:type="locator" xlink:href="mismatch.xsd#HC" xlink:label="hc"/>
+    <link:loc xlink:type="locator" xlink:href="mismatch.xsd#Dim" xlink:label="dim"/>
+    <link:loc xlink:type="locator" xlink:href="mismatch.xsd#Domain" xlink:label="domain"/>
+    <link:loc xlink:type="locator" xlink:href="mismatch.xsd#Member" xlink:label="member"/>
+    <link:definitionArc xlink:type="arc" xlink:from="primary" xlink:to="hc"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" order="1"
+        xbrldt:contextElement="segment" xbrldt:closed="true"/>
+    <link:definitionArc xlink:type="arc" xlink:from="hc" xlink:to="dim"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="dim" xlink:to="domain"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" order="1"/>
+    <link:definitionArc xlink:type="arc" xlink:from="domain" xlink:to="member"
+        xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" order="1"/>
+  </link:definitionLink>
+</link:linkbase>

@@ -8,12 +8,14 @@ Specification basis: XBRL 2.1 REC 2003-12-31 with errata to 2013-02-20
 §4.6); XML 1.0 (Fifth Edition) character escaping; RFC 4180 CSV.
 
 **Unsupported, not valid-by-inference:** with a DTS, `xbrl-render` resolves an
-`all` hypercube's dimensions for each context and emits a second header row of
-axes (hypercube, dimension, member) in definition-declaration order then member
-QName. Explicit members and typed member values are shown; an unstated explicit
-dimension shows its declared default. A context whose aspects do not resolve in
-the DTS keeps an explicit `[unsupported: dimensional context]` column with its
-values withheld. SEC/ESMA profiles and certification remain unsupported.
+`all` hypercube declared for each fact's own concept and emits an axes row
+immediately above that fact's value row (hypercube, dimension, member) in
+definition-declaration order then member QName. Explicit members and typed
+member values are shown; an unstated explicit dimension shows its declared
+default. One concept never borrows another concept's hypercube. A fact whose
+aspects do not resolve keeps an explicit `[unsupported: dimensional context]`
+cell with its value withheld; a missing fact instead stays `[missing]`.
+SEC/ESMA profiles and certification remain unsupported.
 Rendering never decides validity.
 
 | File | Provenance | Proves |

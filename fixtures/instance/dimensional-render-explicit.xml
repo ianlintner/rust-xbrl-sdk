@@ -23,5 +23,8 @@
   <x:unit id="usd"><x:measure>iso:USD</x:measure></x:unit>
   <ex:ProductRevenue contextRef="c-gadgets" unitRef="usd" decimals="0">100</ex:ProductRevenue>
   <ex:ProductRevenue contextRef="c-default" unitRef="usd" decimals="0">200</ex:ProductRevenue>
-  <ex:SegmentRevenue contextRef="c-gadgets" unitRef="usd" decimals="0">50</ex:SegmentRevenue>
+  <!-- No SegmentRevenue fact here: its only arc is `notAll`, so it is not a
+       primary item of any `all` hypercube and this rendering slice withholds
+       its value in a dimensional context. The fail-closed case is covered by
+       the dedicated fail-closed tests, not by these resolved goldens. -->
 </x:xbrl>

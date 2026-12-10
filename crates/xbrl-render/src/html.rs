@@ -51,16 +51,21 @@ pub fn render_html(reports: &[Report]) -> String {
         for h in &r.table.headers {
             let _ = write!(out, "<th scope=\"col\">{}</th>", escape(h));
         }
-        out.push_str("</tr>\n");
-        if r.table.axes.iter().any(|axis| !axis.is_empty()) {
-            out.push_str("<tr class=\"axes\">");
-            for axis in &r.table.axes {
-                let _ = write!(out, "<th scope=\"col\">{}</th>", escape(axis));
+        out.push_str("</tr>\n</thead>\n<tbody>\n");
+        for (i, row) in r.table.rows.iter().enumerate() {
+            if r.table
+                .axes
+                .get(i)
+                .is_some_and(|axes| axes.iter().any(|axis| !axis.is_empty()))
+            {
+                out.push_str("<tr class=\"axes\">");
+                for (j, axis) in r.table.axes[i].iter().enumerate() {
+                    let tag = if j == 0 { "th scope=\"row\"" } else { "td" };
+                    let close = if j == 0 { "th" } else { "td" };
+                    let _ = write!(out, "<{tag}>{}</{close}>", escape(axis));
+                }
+                out.push_str("</tr>\n");
             }
-            out.push_str("</tr>\n");
-        }
-        out.push_str("</thead>\n<tbody>\n");
-        for row in &r.table.rows {
             let _ = write!(out, "<tr class=\"depth-{}\">", row.depth);
             for (i, c) in row.cells.iter().enumerate() {
                 let tag = if i == 0 { "th scope=\"row\"" } else { "td" };
